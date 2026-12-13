@@ -287,21 +287,17 @@ public final class Actions {
         return Result.ok(messages);
     }
 
-    public static Result write(World world, Simulation sim, EntityId actorId, String text) {
+    public static boolean writable(Entity item) {
+        var matter = item.getComponent(MatterComponent.class);
+        return item.hasComponent(WritingComponent.class) || matter != null && matter.hasTag(Tags.PAPER);
+    }
+
+    public static Result write(World world, Simulation sim, EntityId actorId, EntityId target, String text) {
         Entity actor = world.require(actorId);
         ActorComponent ac = actor.getComponent(ActorComponent.class);
-        if (ac == null) return Result.fail(actor.name() + " cannot write.");
-        Entity surface = null;
-        for (EntityId heldId : ac.heldIds()) {
-            Entity held = world.entity(heldId).orElse(null);
-            if (held != null && (held.hasComponent(WritingComponent.class)
-                    || held.getComponent(MatterComponent.class) != null
-                    && held.getComponent(MatterComponent.class).hasTag(Tags.PAPER))) {
-                surface = held;
-                break;
-            }
-        }
-        if (surface == null) return Result.fail("Nothing to write on — hold a sheet of paper or a book. (w)");
+        Entity surface = world.entity(target).orElse(null);
+        if (ac == null || surface == null || !ac.holds(target) || !writable(surface))
+            return Result.fail("You need to hold something you can write on.");
         WritingComponent writing = surface.getComponent(WritingComponent.class);
         if (writing == null) {
             writing = surface.addComponent(new WritingComponent(text));
@@ -336,6 +332,7 @@ public final class Actions {
      */
     public static Result combine(World world, EntityId actorId, EntityId aId, EntityId bId) {
         Entity actor = world.require(actorId);
+        if (aId.equals(bId)) return Result.fail("Choose two different objects.");
         Entity a = world.require(aId);
         Entity b = world.require(bId);
         ActorComponent ac = actor.getComponent(ActorComponent.class);

@@ -53,4 +53,61 @@ class GameUITest {
         ui.tick();
         assertEquals(2, world.now());
     }
+
+    @Test void chooseBeyondFirstPageWriteReadAndDropOnlySelectedSheet() {
+        Entity first = EntityFactory.paper(world);
+        for (int i = 0; i < 16; i++) {
+            EntityFactory.place(world, i == 0 ? first : EntityFactory.paper(world), pos.mapId(), pos.x(), pos.y());
+            type(",");
+        }
+        var held = player.getComponent(ActorComponent.class);
+        assertEquals(16, held.heldIds().size());
+        type("i" + "j".repeat(15) + "wLast sheet\nr");
+        frozen();
+        type("\033d\033");
+        assertEquals(15, held.heldIds().size());
+        assertFalse(first.hasComponent(WritingComponent.class));
+        assertTrue(held.holds(first.id()));
+        assertTrue(world.entitiesAt(pos.mapId(), pos.pos()).stream().anyMatch(e ->
+                e.hasComponent(WritingComponent.class) && e.getComponent(WritingComponent.class).text().equals("Last sheet")));
+        assertFalse(ui.stopped());
+    }
+
+    @Test void chooseIngredientsRejectDuplicateAndRefreshAfterRemoval() {
+        Entity a = EntityFactory.rock(world), b = EntityFactory.paper(world), c = EntityFactory.rock(world);
+        for (Entity item : java.util.List.of(a,b,c)) {
+            EntityFactory.place(world, item, pos.mapId(), pos.x(), pos.y());
+            type(",");
+        }
+        type("i1cc");
+        assertTrue(world.entity(a.id()).isPresent());
+        type("jjcx\033");
+        assertTrue(world.entity(a.id()).isEmpty());
+        assertTrue(world.entity(c.id()).isEmpty());
+        assertTrue(player.getComponent(ActorComponent.class).holds(b.id()));
+        assertFalse(ui.stopped());
+    }
+
+    @Test void adjacentPickupAndUppercaseBreakDoNotMovePlayer() {
+        Entity chair = EntityFactory.place(world, EntityFactory.woodenChair(world), pos.mapId(), 15, 17);
+        world.moveEntity(player, pos.mapId(), 15, 18);
+        type("x,iB");
+        assertTrue(player.getComponent(ActorComponent.class).holds(chair.id()));
+        assertTrue(chair.getComponent(MatterComponent.class).hasTag(Tags.BROKEN));
+        type("\033");
+        Entity vessel = EntityFactory.place(world, EntityFactory.vessel(world), pos.mapId(), 15, 18);
+        type("xB");
+        assertTrue(vessel.getComponent(MatterComponent.class).hasTag(Tags.BROKEN));
+        assertEquals(new Pos(15,18), pos.pos());
+        type("b");
+        assertEquals(new Pos(14,19), pos.pos());
+    }
+
+    @Test void unreachableSelectionDoesNotTakeAnotherItem() {
+        world.moveEntity(player, pos.mapId(), 15, 18);
+        EntityFactory.place(world, EntityFactory.rock(world), pos.mapId(), 15, 17);
+        EntityFactory.place(world, EntityFactory.paper(world), pos.mapId(), 15, 16);
+        type("xx,");
+        assertTrue(player.getComponent(ActorComponent.class).heldIds().isEmpty());
+    }
 }

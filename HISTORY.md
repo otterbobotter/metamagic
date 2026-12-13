@@ -48,3 +48,7 @@ Corrected street landings, including legacy door targets. Occupied arrivals try 
 ## Pass A — pacing and display
 
 Default 5000 ms per minute, configurable with --tick-ms and +/- (experimental). Reading, examining, typing, pack, help and debug suspend ticking independently of manual pause. Scalable centered display retains the original palette. Headless keyboard sequence tests included. ./mvnw test passed 33 tests.
+
+## Pass A — inventory and targeting
+
+Scrollable deterministic pack, explicit writing and joining targets, guard against stale or unreachable selections. Added headless key sequences for 16 sheets, duplicated ingredients, adjacent collection and B versus b. ./mvnw test passed 37 tests. Planting remains a drop until Pass B.

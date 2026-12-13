@@ -82,7 +82,9 @@ public final class GameUI {
     private EntityId examineTarget;
     private int examineIndex = -1;
     private boolean inventoryOpen = false;
-    private int inventorySelected = 0;
+    private int inventorySelected;
+    private EntityId ingredient;
+    private EntityId writingOn;
 
     public GameUI(Simulation sim, String savePath, int delayMs) {
         if (delayMs < 50 || delayMs > 60000) throw new IllegalArgumentException("--tick-ms must be 50 to 60000");
@@ -175,7 +177,7 @@ public final class GameUI {
             if (ch == '?' || key == KeyEvent.VK_ESCAPE) help = false;
             return;
         }
-        if (inventoryOpen && onKeyInInventory(e)) return;
+        if (inventoryOpen) { onKeyInInventory(e); return; }
         if (key == KeyEvent.VK_ESCAPE) {
             looking = debug = false;
             examineTarget = null;
@@ -209,13 +211,10 @@ public final class GameUI {
                     case '.' -> addLog("You wait. The world does not.");
                     case ',' -> doPickUp();
                     case 'x' -> cycleExamine();
-                    case 'd' -> doDrop();
+                    case 'd', 'w', 'p' -> heldAction(Character.toLowerCase(c));
                     case 'r' -> doRead();
-                    case 'c' -> doCombine();
-                    case 'p' -> doPlant();
+                    case 'c', 'i' -> openPack();
                     case 's' -> { mode = Mode.SPEAK; input.setLength(0); }
-                    case 'w' -> { mode = Mode.WRITE; input.setLength(0); }
-                    case 'i' -> { inventoryOpen = true; inventorySelected = 0; }
                     case '`' -> debug = !debug;
                     case '?' -> help = !help;
                     case '+', '=' -> speed(timer.getInitialDelay() / 2);
@@ -234,39 +233,91 @@ public final class GameUI {
         }
     }
 
-    /**
-     * Inventory overlay keys. Returns true if the key was consumed by the overlay.
-     * Movement keys close the overlay and fall through to normal movement.
-     */
-    private boolean onKeyInInventory(KeyEvent e) {
+    private List<EntityId> heldItems() {
+        var actor = player().getComponent(ActorComponent.class);
+        if (actor == null) return List.of();
+        return actor.heldIds().stream().filter(id -> world.entity(id).isPresent())
+                .sorted(java.util.Comparator.comparingLong(EntityId::value)).toList();
+    }
+
+    private void openPack() {
+        inventoryOpen = true;
+        inventorySelected = Math.max(0, examineTarget == null ? 0 : heldItems().indexOf(examineTarget));
+        looking = false;
+        examineTarget = ingredient = null;
+    }
+
+    private void onKeyInInventory(KeyEvent e) {
         char c = e.getKeyChar();
-        Entity p = player();
-        if (p == null) { inventoryOpen = false; return true; }
-        ActorComponent ac = p.getComponent(ActorComponent.class);
-        List<EntityId> held = ac == null ? List.of() : List.copyOf(ac.heldIds());
-        if (c == 'i' || e.getKeyCode() == KeyEvent.VK_ESCAPE) { inventoryOpen = false; return true; }
-        if (c >= '1' && c <= '9') {
-            int idx = c - '1';
-            if (idx < held.size()) {
-                inventorySelected = idx;
-                Actions.examine(world, p.id(), held.get(idx)).messages().forEach(this::addLog);
-                examineTarget = held.get(idx);
-            }
-            return true;
+        if (c == 'i' || e.getKeyCode() == KeyEvent.VK_ESCAPE) {
+            inventoryOpen = false;
+            ingredient = null;
+            return;
         }
-        if (Character.toLowerCase(c) == 'd') {
-            if (!held.isEmpty()) {
-                int idx = Math.min(inventorySelected, held.size() - 1);
-                Actions.drop(world, p.id(), held.get(idx)).messages().forEach(this::addLog);
-                if (idx >= held.size() - 1) inventorySelected = Math.max(0, idx - 1);
-            }
-            return true;
+        List<EntityId> held = heldItems();
+        if (held.isEmpty()) return;
+        if (e.getKeyCode() == KeyEvent.VK_UP || c == 'k') inventorySelected = Math.max(0, inventorySelected - 1);
+        else if (e.getKeyCode() == KeyEvent.VK_DOWN || c == 'j') inventorySelected = Math.min(held.size() - 1, inventorySelected + 1);
+        else if (c >= '1' && c <= '9' && c - '1' < held.size()) {
+            inventorySelected = c - '1';
+            c = 'x';
         }
-        boolean isMovement = e.getKeyCode() == KeyEvent.VK_UP || e.getKeyCode() == KeyEvent.VK_DOWN
-                || e.getKeyCode() == KeyEvent.VK_LEFT || e.getKeyCode() == KeyEvent.VK_RIGHT
-                || "hjklyubn".indexOf(Character.toLowerCase(c)) >= 0;
-        if (isMovement) inventoryOpen = false;
-        return !isMovement;
+        EntityId id = held.get(inventorySelected);
+        if (ingredient != null && c != 'c' && c != 'x') return;
+        switch (c) {
+            case 'x' -> Actions.examine(world, player().id(), id).messages().forEach(this::addLog);
+            case 'B' -> Actions.breakAction(world, sim, player().id(), id, "", java.util.Set.of()).messages().forEach(this::addLog);
+            case 'r' -> read(id);
+            case 'd', 'p', 'w' -> useHeld(c, id);
+            case 'c' -> {
+                if (held.size() < 2) addLog("You need two objects to join.");
+                else if (ingredient == null) ingredient = id;
+                else if (id.equals(ingredient)) addLog("Choose a different object.");
+                else {
+                    Actions.combine(world, player().id(), ingredient, id).messages().forEach(this::addLog);
+                    ingredient = null;
+                }
+            }
+            default -> { }
+        }
+    }
+
+    private boolean eligible(char action, Entity item) {
+        return switch (action) {
+            case 'w' -> Actions.writable(item);
+            case 'p' -> item.hasComponent(PlantComponent.class) && item.getComponent(PlantComponent.class).growthStage() == 0;
+            case 'r' -> item.hasComponent(WritingComponent.class);
+            default -> true;
+        };
+    }
+
+    private void heldAction(char action) {
+        var choices = heldItems().stream().filter(id -> eligible(action, world.require(id))).toList();
+        if (choices.size() == 1) useHeld(action, choices.getFirst());
+        else if (choices.isEmpty()) addLog(switch (action) {
+            case 'w' -> "You have nothing to write on.";
+            case 'p' -> "You have no sapling to plant.";
+            case 'r' -> "You have nothing to read.";
+            default -> "Your hands are empty.";
+        });
+        else {
+            openPack();
+            addLog("Choose an item and press " + action + ".");
+        }
+    }
+
+    private void useHeld(char action, EntityId id) {
+        if (!eligible(action, world.require(id))) {
+            addLog(action == 'w' ? "You cannot write on that." : "That is not a sapling.");
+            return;
+        }
+        if (action == 'w') {
+            writingOn = id;
+            mode = Mode.WRITE;
+            input.setLength(0);
+            addLog("Writing on " + world.require(id).name() + ". Enter replaces the text. Esc cancels.");
+        } else if (action == 'r') read(id);
+        else Actions.drop(world, player().id(), id).messages().forEach(this::addLog);
     }
 
     private void onKeyInInputMode(KeyEvent e) {
@@ -281,7 +332,7 @@ public final class GameUI {
             if (player == null) return;
             Actions.Result r = was == Mode.SPEAK
                     ? Actions.speak(world, sim, player.id(), text)
-                    : Actions.write(world, sim, player.id(), text);
+                    : Actions.write(world, sim, player.id(), writingOn, text);
             r.messages().forEach(this::addLog);
             return;
         }
@@ -325,34 +376,14 @@ public final class GameUI {
             addLog("Nothing within reach to take.");
             return;
         }
-        // Prefer the examined target when it is in reach.
-        Entity chosen = candidates.stream().filter(e -> e.id().equals(examineTarget)).findFirst().orElse(candidates.get(0));
-        Actions.pickUp(world, p.id(), chosen.id()).messages().forEach(this::addLog);
-    }
-
-    private void doDrop() {
-        Entity p = player();
-        if (p == null) return;
-        ActorComponent ac = p.getComponent(ActorComponent.class);
-        if (ac == null || ac.heldIds().isEmpty()) { addLog("You are holding nothing."); return; }
-        EntityId first = ac.heldIds().iterator().next();
-        Actions.drop(world, p.id(), first).messages().forEach(this::addLog);
-    }
-
-    private void doPlant() {
-        Entity p = player();
-        if (p == null) return;
-        ActorComponent ac = p.getComponent(ActorComponent.class);
-        if (ac == null) return;
-        for (EntityId held : ac.heldIds()) {
-            Entity e = world.entity(held).orElse(null);
-            if (e != null && e.name().contains("sapling")) {
-                Actions.drop(world, p.id(), held).messages().forEach(this::addLog);
-                addLog("Planted.");
-                return;
-            }
+        Entity chosen = candidates.getFirst();
+        if (looking) {
+            chosen = candidates.stream().filter(e -> e.id().equals(examineTarget)).findFirst().orElse(null);
+            if (chosen == null) { addLog("You cannot take that from here."); return; }
         }
-        addLog("You are holding no sapling. (Saplings grow in meadows and forests.)");
+        Actions.pickUp(world, p.id(), chosen.id()).messages().forEach(this::addLog);
+        looking = false;
+        examineTarget = null;
     }
 
     private void read(EntityId target) {
@@ -365,38 +396,12 @@ public final class GameUI {
     }
 
     private void doRead() {
-        Entity p = player();
-        if (p == null) return;
-        ActorComponent ac = p.getComponent(ActorComponent.class);
-        if (ac != null) {
-            for (EntityId held : ac.heldIds()) {
-                Entity e = world.entity(held).orElse(null);
-                if (e != null && e.hasComponent(WritingComponent.class)) {
-                    read(held);
-                    return;
-                }
-            }
+        if (looking && examineTarget != null) { read(examineTarget); return; }
+        var pos = player().getComponent(PositionComponent.class);
+        for (Entity e : world.entitiesAt(pos.mapId(), pos.pos())) {
+            if (e.hasComponent(WritingComponent.class)) { read(e.id()); return; }
         }
-        PositionComponent pos = p.getComponent(PositionComponent.class);
-        if (pos != null) {
-            for (Entity e : world.entitiesAt(pos.mapId(), pos.pos())) {
-                if (e.hasComponent(WritingComponent.class)) {
-                    read(e.id());
-                    return;
-                }
-            }
-        }
-        addLog("Nothing to read here. Books exist — indoors, mostly.");
-    }
-
-    private void doCombine() {
-        Entity p = player();
-        if (p == null) return;
-        ActorComponent ac = p.getComponent(ActorComponent.class);
-        if (ac == null || ac.heldIds().size() < 2) { addLog("Combining needs two held things. (c)"); return; }
-        var it = ac.heldIds().iterator();
-        EntityId a = it.next(), b = it.next();
-        Actions.combine(world, p.id(), a, b).messages().forEach(this::addLog);
+        heldAction('r');
     }
 
     private void doBreak() {
@@ -413,6 +418,7 @@ public final class GameUI {
         if (target == null) { addLog("Nothing here to break. Examine something first (x), then B."); return; }
         Actions.breakAction(world, sim, p.id(), target, "", java.util.Set.of()).messages().forEach(this::addLog);
         examineTarget = target;
+        looking = true;
     }
 
     private void cycleExamine() {
@@ -640,28 +646,26 @@ public final class GameUI {
 
     private void renderInventory(Entity p, int x, int y) {
         y = writeClipped("Pack", x, y, RIGHT_W, ACCENT); y++;
-        ActorComponent ac = p.getComponent(ActorComponent.class);
-        List<EntityId> held = ac == null ? List.of() : List.copyOf(ac.heldIds());
-        if (held.isEmpty()) {
-            y = writeClipped("(empty)", x, y, RIGHT_W, FG); y++;
-        } else {
-            int shown = 0;
-            for (int i = 0; i < held.size(); i++) {
-                Entity e = world.entity(held.get(i)).orElse(null);
-                if (e == null) continue;
-                String marker = i == inventorySelected ? ">" : " ";
-                String line = marker + (i + 1) + " " + e.name();
-                y = writeClipped(line, x, y, RIGHT_W, i == inventorySelected ? ACCENT : FG); y++;
-                if (++shown >= 14) {
-                    if (held.size() > shown) { y = writeClipped("+" + (held.size() - shown) + " more", x, y, RIGHT_W, DIM); y++; }
-                    break;
-                }
-            }
+        List<EntityId> held = heldItems();
+        inventorySelected = clamp(inventorySelected, 0, Math.max(0, held.size() - 1));
+        if (held.isEmpty()) writeClipped("(empty)", x, y++, RIGHT_W, FG);
+        int first = inventorySelected / 14 * 14;
+        for (int i = first; i < Math.min(first + 14, held.size()); i++) {
+            String marker = i == inventorySelected ? ">" : " ";
+            writeClipped(marker + (i + 1) + " " + world.require(held.get(i)).name(), x, y++, RIGHT_W,
+                    i == inventorySelected ? ACCENT : FG);
         }
         y++;
-        y = writeClipped("1-9 examine", x, y, RIGHT_W, DIM); y++;
-        y = writeClipped("d drop selected", x, y, RIGHT_W, DIM); y++;
-        y = writeClipped("i close", x, y, RIGHT_W, DIM); y++;
+        writeClipped("Up/down   " + held.size() + " held", x, y++, RIGHT_W, DIM);
+        if (ingredient != null) {
+            writeClipped("Join " + world.require(ingredient).name(), x, y++, RIGHT_W, ACCENT);
+            writeClipped("c on second item", x, y++, RIGHT_W, FG);
+        } else {
+            writeClipped("x look  d drop  B break", x, y++, RIGHT_W, FG);
+            writeClipped("w write  r read", x, y++, RIGHT_W, FG);
+            writeClipped("c join   p plant", x, y++, RIGHT_W, FG);
+        }
+        writeClipped("Esc close", x, y, RIGHT_W, DIM);
     }
 
     private int renderDebug(Entity p, int x, int y) {
@@ -747,6 +751,7 @@ public final class GameUI {
         String bottom;
         if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
         else if (mode == Mode.WRITE) bottom = "Write: " + input + "_   (Enter to write, Esc to cancel)";
+        else if (inventoryOpen) bottom = "Up/down select   1-9 or x examine   Esc close";
         else if (looking) bottom = "x next   , take   B break   r read   Esc or move to finish examining";
         else bottom = "Arrows move  x look  , take  i pack  s speak  w write  r read  ? help";
         if (mode != Mode.NORMAL && bottom.length() > W - 2) bottom = bottom.substring(bottom.length() - W + 2);
