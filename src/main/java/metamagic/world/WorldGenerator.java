@@ -491,7 +491,7 @@ public final class WorldGenerator {
         EntityFactory.place(world, door, outdoor.id(), doorX, doorY);
         // interior exit -> outdoors (just outside the door)
         Entity exit = EntityFactory.objectForGenerator(world, "doorway", 2, Set.of(Tags.WOOD, Tags.DOOR), '+', false, "The way out.");
-        exit.addComponent(new TransitionComponent(outdoor.id(), doorX, doorY - 1, "step outside"));
+        exit.addComponent(new TransitionComponent(outdoor.id(), doorX, doorY + 1, "step outside"));
         EntityFactory.place(world, exit, interiorId, entryX, entryY);
 
         // furnishings

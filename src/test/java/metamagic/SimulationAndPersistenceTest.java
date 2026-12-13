@@ -208,81 +208,67 @@ class SimulationAndPersistenceTest {
         assertTrue(combined.history().stream().anyMatch(h -> h.text().contains("from iron sword")));
     }
 
-    /** Place the player on a free neighbour tile of `targetPos`, then step onto it. */
-    private void stepOnto(World world, Simulation sim, Entity player, metamagic.world.Pos targetPos) {
-        PositionComponent pp = player.getComponent(PositionComponent.class);
-        LocalMap map = world.requireMap(pp.mapId());
-        for (int dy = -1; dy <= 1; dy++) {
-            for (int dx = -1; dx <= 1; dx++) {
-                if (dx == 0 && dy == 0) continue;
-                Pos from = targetPos.moved(dx, dy);
-                if (!map.inBounds(from) || !map.terrainAt(from).isWalkable()) continue;
-                boolean blocked = world.entitiesAt(map.id(), from).stream().anyMatch(e -> {
-                    ItemComponent ic = e.getComponent(ItemComponent.class);
-                    return ic != null && ic.blocksMovement() && !e.hasComponent(TransitionComponent.class);
-                });
-                if (blocked) continue;
-                world.moveEntity(player, map.id(), from.x(), from.y());
-                var r = Actions.move(world, sim, player.id(), -dx, -dy);
-                assertTrue(r.success(), "stepping onto transition failed: " + r.messages());
-                return;
-            }
-        }
-        fail("no free neighbour tile around " + targetPos);
+    private void walk(Simulation sim, int dx, int dy) {
+        var result = Actions.move(sim.world(), sim, sim.player().id(), dx, dy);
+        assertTrue(result.success(), result.messages().toString());
     }
 
     @Test
-    void doorAndStairsRoundTripsDoNotSoftlock() {
-        World world = WorldGenerator.generate(42);
-        Simulation sim = new Simulation(world);
-        Entity player = world.require(world.currentPlayerCharacterId());
-        String outdoorId = player.getComponent(PositionComponent.class).mapId();
-
-        // find a house door on the outdoor map
-        Entity door = world.entitiesOnMap(outdoorId).stream()
-                .filter(e -> e.hasComponent(TransitionComponent.class))
-                .filter(e -> e.getComponent(TransitionComponent.class).targetMapId().endsWith("-f1"))
-                .findFirst().orElseThrow();
-        String interiorId = door.getComponent(TransitionComponent.class).targetMapId();
-        Pos doorPos = door.getComponent(PositionComponent.class).pos();
-
-        stepOnto(world, sim, player, doorPos);
-        assertEquals(interiorId, player.getComponent(PositionComponent.class).mapId(), "door leads inside");
-
-        // exit back out through the interior doorway
-        Entity exit = world.entitiesOnMap(interiorId).stream()
-                .filter(e -> e.hasComponent(TransitionComponent.class))
-                .filter(e -> e.getComponent(TransitionComponent.class).targetMapId().equals(outdoorId))
-                .findFirst().orElseThrow();
-        stepOnto(world, sim, player, exit.getComponent(PositionComponent.class).pos());
-        assertEquals(outdoorId, player.getComponent(PositionComponent.class).mapId(), "doorway leads back out");
-
-        // two-storey house: up the stairs and back down
-        Entity stairsUp = world.entities().stream()
-                .filter(e -> e.hasComponent(TransitionComponent.class))
-                .filter(e -> e.getComponent(TransitionComponent.class).targetMapId().endsWith("-f2"))
-                .findFirst().orElseThrow();
-        String f1Id = stairsUp.getComponent(PositionComponent.class).mapId();
-        String f2Id = stairsUp.getComponent(TransitionComponent.class).targetMapId();
-        world.moveEntity(player, f1Id, 4, 4);
-        stepOnto(world, sim, player, stairsUp.getComponent(PositionComponent.class).pos());
-        assertEquals(f2Id, player.getComponent(PositionComponent.class).mapId(), "stairs lead up");
-
-        Entity stairsDown = world.entitiesOnMap(f2Id).stream()
-                .filter(e -> e.hasComponent(TransitionComponent.class))
-                .filter(e -> e.getComponent(TransitionComponent.class).targetMapId().equals(f1Id))
-                .findFirst().orElseThrow();
-        stepOnto(world, sim, player, stairsDown.getComponent(PositionComponent.class).pos());
-        assertEquals(f1Id, player.getComponent(PositionComponent.class).mapId(), "stairs lead back down");
-
-        // and the player can still walk around freely (not softlocked in a wall/furniture pocket)
-        PositionComponent pp = player.getComponent(PositionComponent.class);
-        boolean canMove = false;
-        for (int[] d : new int[][]{{1, 0}, {-1, 0}, {0, 1}, {0, -1}}) {
-            world.moveEntity(player, pp.mapId(), pp.x(), pp.y());
-            if (Actions.move(world, sim, player.id(), d[0], d[1]).success()) { canMove = true; break; }
+    void walkFromStreetThroughEveryHouseAndBack() {
+        for (int seed = 0; seed < 20; seed++) {
+            World w = WorldGenerator.generate(seed);
+            Simulation sim = new Simulation(w);
+            Entity player = sim.player();
+            var pos = player.getComponent(PositionComponent.class);
+            String street = pos.mapId();
+            int houses = 0, upperFloors = 0;
+            for (Entity door : w.entitiesOnMap(street)) {
+                var entry = door.getComponent(TransitionComponent.class);
+                if (entry == null) continue;
+                houses++;
+                var d = door.getComponent(PositionComponent.class);
+                w.moveEntity(player, street, d.x(), d.y() + 2);
+                walk(sim, 0, -1);
+                walk(sim, 0, -1);
+                assertEquals(entry.targetMapId(), pos.mapId());
+                if (w.entitiesOnMap(pos.mapId()).stream().anyMatch(e -> e.name().equals("stairs"))) {
+                    upperFloors++;
+                    for (int i = 0; i < 3; i++) walk(sim, -1, 0);
+                    assertTrue(pos.mapId().endsWith("-f2"));
+                    walk(sim, 1, 0);
+                    walk(sim, -1, 0);
+                    assertEquals(entry.targetMapId(), pos.mapId());
+                    for (int i = 0; i < 3; i++) walk(sim, 1, 0);
+                } else walk(sim, 0, -1);
+                walk(sim, 0, 1);
+                assertEquals(street, pos.mapId());
+                assertEquals(d.pos().moved(0, 1), pos.pos());
+                walk(sim, 0, 1);
+                assertEquals(d.pos().moved(0, 2), pos.pos());
+            }
+            assertEquals(5, houses);
+            assertEquals(1, upperFloors);
         }
-        assertTrue(canMove, "player must be able to move off the arrival tile");
+    }
+
+    @Test
+    void blockedExitRefusesThenUsesFreeSideWithoutOverlapping() {
+        World w = WorldGenerator.generate(42);
+        Simulation sim = new Simulation(w);
+        var p = sim.player().getComponent(PositionComponent.class);
+        String street = p.mapId();
+        w.moveEntity(sim.player(), street, 9, 10);
+        walk(sim, 0, -1);
+        walk(sim, 0, -1);
+        String inside = p.mapId();
+        for (int x = 8; x <= 10; x++) EntityFactory.place(w, EntityFactory.table(w), street, x, 10);
+        assertFalse(Actions.move(w, sim, sim.player().id(), 0, 1).success());
+        assertEquals(inside, p.mapId());
+        w.removeEntity(w.entitiesAt(street, new Pos(10, 10)).getFirst().id());
+        walk(sim, 0, 1);
+        assertEquals(street, p.mapId());
+        assertEquals(new Pos(10, 10), p.pos());
+        walk(sim, 0, 1);
     }
 
     @Test

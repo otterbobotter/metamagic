@@ -40,3 +40,7 @@ Verify reported repairs before changing code. In particular, payment applies to 
 ## Development culture
 
 Creator was frustrated by a 'painted Western town' facade: impressive first 30 seconds, shallow systems underneath, misleading tests and overconfident completion reports. Prefer fewer real features, transparent caveats, negative tests, actual playtesting and no unnecessary rewrite. Maintain this history as work progresses. Do not assume the creator's license was legally reviewed; preserve LICENSE.md and third-party notices.
+
+## Pass A — doors and stairs
+
+Corrected street landings, including legacy door targets. Occupied arrivals try nearby tiles or refuse movement. ./mvnw test passed 32 tests including 100 continuous house trips across 20 seeds, upstairs visits and blocked exits.

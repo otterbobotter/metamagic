@@ -48,10 +48,23 @@ public final class Actions {
         for (Entity at : world.entitiesAt(map.id(), dest)) {
             TransitionComponent tr = at.getComponent(TransitionComponent.class);
             if (tr != null) {
-                if (Blocks.isBlocking(world, map, dest, actor.id())) {
-                    // doors are transitions, not obstacles: fall through to the teleport below
+                LocalMap destination = world.requireMap(tr.targetMapId());
+                Pos landing = new Pos(tr.targetX(), tr.targetY());
+                // Older saves placed exits inside the walled outdoor footprint.
+                if (map.regionCellX() < 0 && destination.regionCellX() >= 0
+                        && world.entitiesAt(destination.id(), landing.moved(0, 1)).stream()
+                        .map(e -> e.getComponent(TransitionComponent.class))
+                        .anyMatch(back -> back != null && back.targetMapId().equals(map.id()))) {
+                    landing = landing.moved(0, 2);
                 }
-                world.moveEntity(actor, tr.targetMapId(), tr.targetX(), tr.targetY());
+                if (Blocks.isBlocking(world, destination, landing, actorId)) {
+                    // Try either side on the same row, never across a wall.
+                    Pos left = landing.moved(-1, 0), right = landing.moved(1, 0);
+                    if (!Blocks.isBlocking(world, destination, left, actorId)) landing = left;
+                    else if (!Blocks.isBlocking(world, destination, right, actorId)) landing = right;
+                    else return Result.fail("The way through is blocked.");
+                }
+                world.moveEntity(actor, destination.id(), landing.x(), landing.y());
                 actor.markPlayerTouched();
                 touchNearby(world, actor);
                 String label = "You " + tr.label() + ".";
