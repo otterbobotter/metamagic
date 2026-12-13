@@ -260,6 +260,11 @@ public final class GameUI {
             return;
         }
         EntityId id = held.get(inventorySelected);
+        if (e.getKeyCode() == KeyEvent.VK_ENTER) {
+            reading = wrap(world.require(id).name(), MAP_W - 2);
+            page = 0;
+            return;
+        }
         if (ingredient != null && c != 'c' && c != 'x') return;
         switch (c) {
             case 'x' -> use(Kind.LOOK, id);
@@ -672,6 +677,7 @@ public final class GameUI {
             writeClipped("w write  r read", x, y++, RIGHT_W, FG);
             writeClipped("c join   p plant", x, y++, RIGHT_W, FG);
         }
+        writeClipped("Enter full name", x, y++, RIGHT_W, DIM);
         writeClipped("Esc close", x, y, RIGHT_W, DIM);
     }
 
@@ -761,7 +767,7 @@ public final class GameUI {
         else if (!reading.isEmpty()) bottom = "Arrows turn pages   Esc close";
         else if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
         else if (mode == Mode.WRITE) bottom = "Write: " + input + "_   (Enter to write, Esc to cancel)";
-        else if (inventoryOpen) bottom = "Up/down select   1-9 select   x examine   Esc close";
+        else if (inventoryOpen) bottom = "Up/down or 1-9 select   Enter full name   x examine   Esc close";
         else if (looking) bottom = "x next  Enter examine  , take  B break  r read  Esc close";
         else bottom = "Arrows move  x look  , take  i pack  s speak  . wait  Space wait...  ? help";
         if (mode != Mode.NORMAL && bottom.length() > W - 2)

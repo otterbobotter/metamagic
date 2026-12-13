@@ -1,6 +1,9 @@
 package metamagic.persistence;
 
 import metamagic.world.World;
+import metamagic.entity.Tags;
+import metamagic.entity.components.ItemComponent;
+import metamagic.entity.components.MatterComponent;
 
 import java.io.*;
 import java.nio.file.Files;
@@ -27,6 +30,15 @@ public final class FileWorldStore {
         try (ObjectInputStream in = new ObjectInputStream(new BufferedInputStream(Files.newInputStream(path)))) {
             Object obj = in.readObject();
             if (!(obj instanceof World world)) throw new IOException("not a Metamagic world save: " + path);
+            // Earlier worlds generated blocking swords. Keep their identity, location and history.
+            for (var e : world.entities()) {
+                var item = e.getComponent(ItemComponent.class);
+                var matter = e.getComponent(MatterComponent.class);
+                if (item != null && item.blocksMovement() && item.glyph() == '/' && matter != null
+                        && matter.hasTag(Tags.BLADE) && matter.hasTag(Tags.WEAPON)) {
+                    e.addComponent(new ItemComponent(item.glyph(), false, item.observableDescription()));
+                }
+            }
             world.rebuildIndexes(); // indexes are transient/derived (§8 of AUDIT.md)
             return world;
         }

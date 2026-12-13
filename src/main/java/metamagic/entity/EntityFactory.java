@@ -50,7 +50,7 @@ public final class EntityFactory {
     public static Entity sword(World w, String name, boolean broken) {
         var tags = new java.util.LinkedHashSet<>(Set.of(Tags.IRON, Tags.METAL, Tags.WEAPON, Tags.BLADE, Tags.SHARP, Tags.CRAFTED));
         if (broken) { tags.add(Tags.BROKEN); tags.add(Tags.BREAKABLE); }
-        return object(w, name, 1.1, tags, '/', true, broken ? "A broken sword, snapped near the hilt." : "A serviceable iron sword.", 120);
+        return object(w, name, 1.1, tags, '/', false, broken ? "A broken sword, snapped near the hilt." : "A serviceable iron sword.", 120);
     }
     public static Entity book(World w, String title, String text) {
         Entity e = object(w, title, 0.6, Set.of(Tags.PAPER, Tags.BOOK, Tags.WRITTEN), '=', false,

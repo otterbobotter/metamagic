@@ -141,4 +141,21 @@ class GameUITest {
         type("iB");
         assertTrue(Examine.describe(world, player.id(), paper.id()).contains("pieces"));
     }
+
+    @Test void crossSmallItemsAndViewFullNamesWithoutSpendingTime() {
+        world.moveEntity(player, pos.mapId(), 15, 18);
+        String name = "An unusually long name that cannot fit on one inventory line";
+        Entity item = EntityFactory.place(world, EntityFactory.sword(world, name, false), pos.mapId(), 16, 18);
+        EntityFactory.place(world, EntityFactory.table(world), pos.mapId(), 17, 18);
+        type("ll");
+        assertEquals(new Pos(16,18), pos.pos());
+        assertEquals(4, world.seconds(), "a committed blocked step also takes time");
+        type(",i1\n");
+        assertEquals(6, world.seconds());
+        type("d");
+        assertTrue(player.getComponent(ActorComponent.class).holds(item.id()), "name viewer is modal");
+        type("\033d");
+        assertFalse(player.getComponent(ActorComponent.class).holds(item.id()));
+        assertEquals(7, world.seconds());
+    }
 }

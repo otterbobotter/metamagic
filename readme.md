@@ -86,7 +86,7 @@ Omitted entries use defaults. Changes take effect at launch. The old
 |---|---|
 | Arrows or hjkl, yubn | Walk, including diagonals. Walk onto doors and stairs. Step away and back if you arrive on a doorway. Walk off a map edge to travel. |
 | x, then Enter, comma or uppercase B | Cycle nearby objects for free, then examine, take or break the selected one. Escape or move to finish looking. Lowercase b moves diagonally. |
-| i | Open the pack. Up/down or k/j scroll through all items. Use x to examine, d to drop, B to break, p to set down a sapling. |
+| i | Open the pack. Up/down or k/j scroll through all items. Enter shows the full wrapped name for free. Use x to examine, d to drop, B to break, p to set down a sapling. |
 | c | Open the pack, press c on the first ingredient and c on a different one. Escape cancels. |
 | r | Read the examined object, writing underfoot or held writing. Arrows turn pages. |
 | s or w | Speak or write. Enter submits and Esc cancels. Writing replaces the previous text on the chosen surface. |
