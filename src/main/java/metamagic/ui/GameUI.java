@@ -1,0 +1,750 @@
+package metamagic.ui;
+
+import asciiPanel.AsciiPanel;
+import metamagic.core.Time;
+import metamagic.entity.Entity;
+import metamagic.entity.EntityId;
+import metamagic.entity.Tags;
+import metamagic.entity.components.*;
+import metamagic.foundation.Foundations;
+import metamagic.magic.SpiritAffinity;
+import metamagic.persistence.FileWorldStore;
+import metamagic.sim.Actions;
+import metamagic.sim.Examine;
+import metamagic.sim.Lod;
+import metamagic.sim.Simulation;
+import metamagic.world.*;
+
+import javax.swing.*;
+import java.awt.*;
+import java.awt.event.KeyAdapter;
+import java.awt.event.KeyEvent;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+
+/**
+ * The 80×40 ASCII interface (§37). Layout: map viewport left (54×28), status /
+ * examine panel right, message log along the bottom, one-line prompt for
+ * speaking/writing. Keyboard only (§38). A '`' debug overlay exposes internal
+ * foundation state for developers (§49) — it is not part of normal play (§43).
+ * All simulation logic lives in {@code metamagic.sim}; this class only renders
+ * and forwards keys, so the simulation stays usable headless.
+ */
+public final class GameUI {
+    private static final int W = 80, H = 40;
+    private static final int MAP_X = 1, MAP_Y = 2, MAP_W = 54, MAP_H = 28;
+    private static final int RIGHT_X = 56, RIGHT_W = 23;
+    private static final int LOG_Y = 31, LOG_H = 7;
+
+    private static final Color BG = new Color(24, 24, 32);
+    private static final Color FG = new Color(196, 196, 184);
+    private static final Color DIM = new Color(140, 140, 132);
+    private static final Color ACCENT = new Color(214, 178, 106);
+    private static final Color DEBUG_FG = new Color(130, 210, 160);
+
+    private enum Mode { NORMAL, SPEAK, WRITE }
+
+    private final Simulation sim;
+    private final World world;
+    private final AsciiPanel panel = new AsciiPanel(W, H);
+    private final JFrame frame = new JFrame("Metamagic");
+    private final List<String> log = new ArrayList<>();
+    private final StringBuilder input = new StringBuilder();
+    private final String savePath;
+    private Mode mode = Mode.NORMAL;
+    private boolean debug = false;
+    private boolean paused = false;
+    private boolean help = false;
+    private int delayMs = 600;
+    private Timer timer;
+
+    private EntityId examineTarget;
+    private int examineIndex = -1;
+    private boolean inventoryOpen = false;
+    private int inventorySelected = 0;
+
+    public GameUI(Simulation sim, String savePath) {
+        this.sim = sim;
+        this.world = sim.world();
+        this.savePath = savePath == null ? "metamagic-save.dat" : savePath;
+        panel.setDefaultForegroundColor(FG);
+        panel.setDefaultBackgroundColor(BG);
+        panel.setFocusable(true);
+        panel.addKeyListener(new KeyAdapter() {
+            @Override public void keyPressed(KeyEvent e) { onKey(e); }
+        });
+        frame.add(panel);
+        frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
+        frame.pack();
+        frame.setResizable(false);
+
+        addLog("Metamagic.");
+        Pos sc = world.region().settlementCell();
+        addLog("Region: " + world.region().name() + "; nearby settlement: "
+                + world.region().cellAt(sc.x(), sc.y()).settlementName() + ".");
+        addLog("Move: arrows / hjkl. Talk: s. Write: w (hold paper/a book). Press ? for help, ` for debug.");
+    }
+
+    public void show() {
+        frame.setVisible(true);
+        panel.requestFocusInWindow();
+        timer = new Timer(delayMs, e -> {
+            if (!paused) {
+                sim.tick();
+                for (String news : world.drainNews()) addLog("News: " + news);
+            }
+            render();
+        });
+        timer.start();
+        render();
+    }
+
+    // ------------------------------------------------------------------ input
+
+    private void onKey(KeyEvent e) {
+        if (e.isControlDown() && e.getKeyCode() == KeyEvent.VK_S) {
+            try {
+                FileWorldStore.save(world, Path.of(savePath));
+                addLog("World saved to " + savePath + ".");
+            } catch (Exception ex) {
+                addLog("Save failed: " + ex.getMessage());
+            }
+            render();
+            return;
+        }
+        if (mode != Mode.NORMAL) {
+            onKeyInInputMode(e);
+            render();
+            return;
+        }
+        // Uppercase B is break ONLY. It must be handled before the lowercase
+        // vi-key dispatch, or 'b' (down-left) fires as well.
+        if (e.getKeyChar() == 'B') {
+            doBreak();
+            render();
+            return;
+        }
+        if (inventoryOpen && onKeyInInventory(e)) {
+            render();
+            return;
+        }
+        int dx = 0, dy = 0;
+        boolean moving = true;
+        switch (e.getKeyCode()) {
+            case KeyEvent.VK_UP -> dy = -1;
+            case KeyEvent.VK_DOWN -> dy = 1;
+            case KeyEvent.VK_LEFT -> dx = -1;
+            case KeyEvent.VK_RIGHT -> dx = 1;
+            case KeyEvent.VK_SPACE -> { paused = !paused; addLog(paused ? "Paused." : "Resumed."); moving = false; }
+            default -> {
+                moving = false;
+                char c = e.getKeyChar();
+                switch (Character.toLowerCase(c)) {
+                    case 'h' -> { dx = -1; moving = true; }
+                    case 'l' -> { dx = 1; moving = true; }
+                    case 'k' -> { dy = -1; moving = true; }
+                    case 'j' -> { dy = 1; moving = true; }
+                    case 'y' -> { dx = -1; dy = -1; moving = true; }
+                    case 'u' -> { dx = 1; dy = -1; moving = true; }
+                    case 'b' -> { dx = -1; dy = 1; moving = true; }
+                    case 'n' -> { dx = 1; dy = 1; moving = true; }
+                    case '.' -> addLog("You wait. The world does not.");
+                    case ',' -> doPickUp();
+                    case 'x' -> cycleExamine();
+                    case 'd' -> doDrop();
+                    case 'r' -> doRead();
+                    case 'c' -> doCombine();
+                    case 'p' -> doPlant();
+                    case 's' -> { mode = Mode.SPEAK; input.setLength(0); }
+                    case 'w' -> { mode = Mode.WRITE; input.setLength(0); }
+                    case 'i' -> { inventoryOpen = true; inventorySelected = 0; }
+                    case '`' -> debug = !debug;
+                    case '?' -> help = !help;
+                    case '+' -> { delayMs = Math.max(50, delayMs / 2); if (timer != null) timer.setDelay(delayMs); }
+                    case '-' -> { delayMs = Math.min(3000, delayMs * 2); if (timer != null) timer.setDelay(delayMs); }
+                    default -> { }
+                }
+            }
+        }
+        Entity player = sim.player();
+        if (moving && player != null) {
+            Actions.Result r = Actions.move(world, sim, player.id(), dx, dy);
+            r.messages().forEach(this::addLog);
+            examineIndex = -1;
+            examineTarget = null;
+        }
+        render();
+    }
+
+    /**
+     * Inventory overlay keys. Returns true if the key was consumed by the overlay.
+     * Movement keys close the overlay and fall through to normal movement.
+     */
+    private boolean onKeyInInventory(KeyEvent e) {
+        char c = e.getKeyChar();
+        Entity p = player();
+        if (p == null) { inventoryOpen = false; return true; }
+        ActorComponent ac = p.getComponent(ActorComponent.class);
+        List<EntityId> held = ac == null ? List.of() : List.copyOf(ac.heldIds());
+        if (c == 'i' || e.getKeyCode() == KeyEvent.VK_ESCAPE) { inventoryOpen = false; return true; }
+        if (c >= '1' && c <= '9') {
+            int idx = c - '1';
+            if (idx < held.size()) {
+                inventorySelected = idx;
+                Actions.examine(world, p.id(), held.get(idx)).messages().forEach(this::addLog);
+                examineTarget = held.get(idx);
+            }
+            return true;
+        }
+        if (Character.toLowerCase(c) == 'd') {
+            if (!held.isEmpty()) {
+                int idx = Math.min(inventorySelected, held.size() - 1);
+                Actions.drop(world, p.id(), held.get(idx)).messages().forEach(this::addLog);
+                if (idx >= held.size() - 1) inventorySelected = Math.max(0, idx - 1);
+            }
+            return true;
+        }
+        boolean isMovement = e.getKeyCode() == KeyEvent.VK_UP || e.getKeyCode() == KeyEvent.VK_DOWN
+                || e.getKeyCode() == KeyEvent.VK_LEFT || e.getKeyCode() == KeyEvent.VK_RIGHT
+                || "hjklyubn".indexOf(Character.toLowerCase(c)) >= 0;
+        if (isMovement) inventoryOpen = false;
+        return !isMovement;
+    }
+
+    private void onKeyInInputMode(KeyEvent e) {
+        if (e.getKeyCode() == KeyEvent.VK_ESCAPE) { mode = Mode.NORMAL; input.setLength(0); return; }
+        if (e.getKeyCode() == KeyEvent.VK_ENTER) {
+            String text = input.toString().trim();
+            Mode was = mode;
+            mode = Mode.NORMAL;
+            input.setLength(0);
+            if (text.isEmpty()) return;
+            Entity player = sim.player();
+            if (player == null) return;
+            Actions.Result r = was == Mode.SPEAK
+                    ? Actions.speak(world, sim, player.id(), text)
+                    : Actions.write(world, sim, player.id(), text);
+            r.messages().forEach(this::addLog);
+            return;
+        }
+        if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE) {
+            if (input.length() > 0) input.deleteCharAt(input.length() - 1);
+            return;
+        }
+        char c = e.getKeyChar();
+        if (!Character.isISOControl(c) && input.length() < 90) input.append(c);
+    }
+
+    private Entity player() { return sim.player(); }
+
+    private void doPickUp() {
+        Entity p = player();
+        if (p == null) return;
+        PositionComponent pos = p.getComponent(PositionComponent.class);
+        if (pos == null) return;
+        // Nearest takeable thing within reach (Chebyshev 1), including adjacent tiles —
+        // blocking objects cannot be stood on, so adjacent pickup is the normal case.
+        List<Entity> candidates = new ArrayList<>();
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                Pos tile = pos.pos().moved(dx, dy);
+                for (Entity e : world.entitiesAt(pos.mapId(), tile)) {
+                    if (e.id().equals(p.id())) continue;
+                    if (e.hasComponent(TransitionComponent.class)) continue;
+                    if (e.hasComponent(SpiritComponent.class) && e.getComponent(SpiritComponent.class).boundHostId() == null) continue;
+                    if (e.hasComponent(ActorComponent.class)) continue;
+                    candidates.add(e);
+                }
+            }
+        }
+        candidates.sort(Comparator
+                .comparingInt((Entity e) -> {
+                    PositionComponent ep = e.getComponent(PositionComponent.class);
+                    return ep == null ? 99 : Math.max(Math.abs(ep.x() - pos.x()), Math.abs(ep.y() - pos.y()));
+                })
+                .thenComparingLong(e -> e.id().value()));
+        if (candidates.isEmpty()) {
+            addLog("Nothing within reach to take.");
+            return;
+        }
+        // Prefer the examined target when it is in reach.
+        Entity chosen = candidates.stream().filter(e -> e.id().equals(examineTarget)).findFirst().orElse(candidates.get(0));
+        Actions.pickUp(world, p.id(), chosen.id()).messages().forEach(this::addLog);
+    }
+
+    private void doDrop() {
+        Entity p = player();
+        if (p == null) return;
+        ActorComponent ac = p.getComponent(ActorComponent.class);
+        if (ac == null || ac.heldIds().isEmpty()) { addLog("You are holding nothing."); return; }
+        EntityId first = ac.heldIds().iterator().next();
+        Actions.drop(world, p.id(), first).messages().forEach(this::addLog);
+    }
+
+    private void doPlant() {
+        Entity p = player();
+        if (p == null) return;
+        ActorComponent ac = p.getComponent(ActorComponent.class);
+        if (ac == null) return;
+        for (EntityId held : ac.heldIds()) {
+            Entity e = world.entity(held).orElse(null);
+            if (e != null && e.name().contains("sapling")) {
+                Actions.drop(world, p.id(), held).messages().forEach(this::addLog);
+                addLog("Planted.");
+                return;
+            }
+        }
+        addLog("You are holding no sapling. (Saplings grow in meadows and forests.)");
+    }
+
+    private void doRead() {
+        Entity p = player();
+        if (p == null) return;
+        ActorComponent ac = p.getComponent(ActorComponent.class);
+        if (ac != null) {
+            for (EntityId held : ac.heldIds()) {
+                Entity e = world.entity(held).orElse(null);
+                if (e != null && e.hasComponent(WritingComponent.class)) {
+                    Actions.read(world, p.id(), held).messages().forEach(this::addLog);
+                    return;
+                }
+            }
+        }
+        PositionComponent pos = p.getComponent(PositionComponent.class);
+        if (pos != null) {
+            for (Entity e : world.entitiesAt(pos.mapId(), pos.pos())) {
+                if (e.hasComponent(WritingComponent.class)) {
+                    Actions.read(world, p.id(), e.id()).messages().forEach(this::addLog);
+                    return;
+                }
+            }
+        }
+        addLog("Nothing to read here. Books exist — indoors, mostly.");
+    }
+
+    private void doCombine() {
+        Entity p = player();
+        if (p == null) return;
+        ActorComponent ac = p.getComponent(ActorComponent.class);
+        if (ac == null || ac.heldIds().size() < 2) { addLog("Combining needs two held things. (c)"); return; }
+        var it = ac.heldIds().iterator();
+        EntityId a = it.next(), b = it.next();
+        Actions.combine(world, p.id(), a, b).messages().forEach(this::addLog);
+    }
+
+    private void doBreak() {
+        Entity p = player();
+        if (p == null) return;
+        EntityId target = examineTarget;
+        if (target == null) {
+            PositionComponent pos = p.getComponent(PositionComponent.class);
+            if (pos == null) return;
+            for (Entity e : world.entitiesAt(pos.mapId(), pos.pos())) {
+                if (!e.id().equals(p.id()) && !e.hasComponent(TransitionComponent.class)) { target = e.id(); break; }
+            }
+        }
+        if (target == null) { addLog("Nothing here to break. Examine something first (x), then B."); return; }
+        Actions.breakAction(world, sim, p.id(), target, "", java.util.Set.of()).messages().forEach(this::addLog);
+        examineTarget = target;
+    }
+
+    private void cycleExamine() {
+        Entity p = player();
+        if (p == null) return;
+        PositionComponent pos = p.getComponent(PositionComponent.class);
+        if (pos == null) return;
+        List<Entity> nearby = new ArrayList<>();
+        for (Entity e : world.entitiesOnMap(pos.mapId())) {
+            if (e.id().equals(p.id())) continue;
+            PositionComponent ep = e.getComponent(PositionComponent.class);
+            if (ep == null) continue;
+            int d = Math.max(Math.abs(ep.x() - pos.x()), Math.abs(ep.y() - pos.y()));
+            if (d <= 2) nearby.add(e);
+        }
+        nearby.sort(Comparator.comparingInt((Entity e) -> {
+            PositionComponent ep = e.getComponent(PositionComponent.class);
+            return Math.abs(ep.x() - pos.x()) + Math.abs(ep.y() - pos.y());
+        }).thenComparingLong(e -> e.id().value()));
+        if (nearby.isEmpty()) { addLog("Nothing nearby to examine."); examineTarget = null; return; }
+        examineIndex = (examineIndex + 1) % nearby.size();
+        examineTarget = nearby.get(examineIndex).id();
+        addLog(Examine.describe(world, p.id(), examineTarget));
+        Actions.examine(world, p.id(), examineTarget); // records OBSERVED knowledge (§16)
+    }
+
+    private void addLog(String message) {
+        for (String line : message.split("\n")) {
+            for (String wrapped : wrap(line, W - 2)) {
+                log.add(wrapped);
+                while (log.size() > 200) log.remove(0);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ render
+
+    private void render() {
+        panel.clear(' ', FG, BG);
+        Entity p = player();
+        PositionComponent pp = p == null ? null : p.getComponent(PositionComponent.class);
+        LocalMap map = pp == null ? null : world.requireMap(pp.mapId());
+
+        // top bar
+        String title = "METAMAGIC";
+        String where = map == null ? "?" : map.name();
+        String clock = Time.formatClock(world.now());
+        String weather = map == null ? "?" : map.weather().label();
+        writeClipped(title + "   " + where + "   tick " + world.now() + " (" + clock + ")   weather: " + weather
+                + (paused ? "   [paused]" : "") + (debug ? "   [DEBUG]" : ""), 1, 0, W - 2, ACCENT);
+        hline(0, 1, W - 1, DIM);
+
+        if (map != null && pp != null) renderMap(map, pp);
+        renderRight(p, map);
+        renderLog();
+        renderBottom();
+        panel.repaint();
+    }
+
+    private void renderMap(LocalMap map, PositionComponent pp) {
+        int camX = clamp(pp.x() - MAP_W / 2, 0, Math.max(0, map.width() - MAP_W));
+        int camY = clamp(pp.y() - MAP_H / 2, 0, Math.max(0, map.height() - MAP_H));
+        for (int sy = 0; sy < MAP_H; sy++) {
+            for (int sx = 0; sx < MAP_W; sx++) {
+                Pos wp = new Pos(camX + sx, camY + sy);
+                if (!map.inBounds(wp)) continue;
+                Terrain t = map.terrainAt(wp);
+                char c = t.glyph();
+                Color fg = terrainColor(t);
+                Color bg = BG;
+                Entity best = pickRenderEntity(map.id(), wp);
+                if (best != null) {
+                    ItemComponent item = best.getComponent(ItemComponent.class);
+                    if (item != null) c = item.glyph();
+                    fg = entityColor(best);
+                    if (best.equals(player())) { c = '@'; fg = Color.WHITE; }
+                }
+                panel.write(c, MAP_X + sx, MAP_Y + sy, fg, bg);
+            }
+        }
+        // frame
+        for (int x = MAP_X - 1; x < MAP_X + MAP_W; x++) {
+            panel.write('-', x, MAP_Y - 1, DIM, BG);
+            panel.write('-', x, MAP_Y + MAP_H, DIM, BG);
+        }
+    }
+
+    private Entity pickRenderEntity(String mapId, Pos pos) {
+        Entity chosen = null;
+        int bestPriority = -1;
+        for (Entity e : world.entitiesAt(mapId, pos)) {
+            int priority;
+            if (e.equals(player())) priority = 100;
+            else if (e.hasComponent(SpiritComponent.class)) priority = 80;
+            else if (e.hasComponent(ActorComponent.class)) priority = 70;
+            else if (e.hasComponent(TransitionComponent.class)) priority = 10;
+            else {
+                ItemComponent item = e.getComponent(ItemComponent.class);
+                priority = item != null && item.blocksMovement() ? 50 : 30;
+            }
+            if (priority > bestPriority) { bestPriority = priority; chosen = e; }
+        }
+        return chosen;
+    }
+
+    private Color entityColor(Entity e) {
+        SpiritComponent sc = e.getComponent(SpiritComponent.class);
+        if (sc != null) return affinityColor(sc.affinity());
+        if (e.hasComponent(ActorComponent.class)) {
+            ActorComponent ac = e.getComponent(ActorComponent.class);
+            return ac.isPlayerCharacter() ? Color.WHITE : new Color(210, 190, 150);
+        }
+        MatterComponent m = e.getComponent(MatterComponent.class);
+        if (m != null && m.hasTag(Tags.SPIRIT_INHABITED)) return new Color(170, 220, 180);
+        ItemComponent item = e.getComponent(ItemComponent.class);
+        if (item != null && item.glyph() == '+') return new Color(190, 160, 100);
+        return new Color(196, 196, 184);
+    }
+
+    private Color terrainColor(Terrain t) {
+        return switch (t) {
+            case DEEP_WATER -> new Color(70, 110, 170);
+            case WATER -> new Color(95, 140, 190);
+            case SAND -> new Color(196, 178, 120);
+            case GRASS -> new Color(120, 165, 95);
+            case MEADOW -> new Color(150, 180, 105);
+            case FOREST -> new Color(80, 130, 75);
+            case ROCK -> new Color(150, 150, 150);
+            case MOUNTAIN -> new Color(190, 190, 195);
+            case ROAD -> new Color(180, 160, 120);
+            case FLOOR_WOOD -> new Color(165, 125, 80);
+            case FLOOR_STONE -> new Color(155, 155, 160);
+            case WALL -> new Color(170, 170, 175);
+        };
+    }
+
+    private Color affinityColor(SpiritAffinity a) {
+        return switch (a) {
+            case WATER -> new Color(110, 170, 220);
+            case GROWTH -> new Color(130, 210, 130);
+            case FIRE -> new Color(225, 140, 90);
+            case WEATHER -> new Color(180, 190, 210);
+            case PROTECTION -> new Color(220, 200, 130);
+            case HATRED -> new Color(200, 100, 110);
+            case DECAY -> new Color(150, 160, 110);
+            case CRAFT -> new Color(200, 170, 120);
+        };
+    }
+
+    private void renderRight(Entity p, LocalMap map) {
+        int x = RIGHT_X;
+        int y = MAP_Y;
+        if (inventoryOpen && p != null) {
+            renderInventory(p, x, y);
+            return;
+        }
+        if (help) {
+            y = writePanelLines(x, y, RIGHT_W, List.of(
+                    "HELP", "",
+                    "Move: arrows / hjkl (+yubn diagonals)",
+                    "x examine nearby (repeat cycles)",
+                    ", take  d drop  r read",
+                    "s speak...  w write... (hold paper/book)",
+                    "B break examined / at feet",
+                    "c combine two held things",
+                    "p plant a held sapling",
+                    "space pause  + / - speed",
+                    "Ctrl+S save world",
+                    "` debug overlay  ? close help",
+                    "i pack / inventory",
+                    "",
+                    "Travel: walk off a map's edge.",
+                    "Doors and stairs are walked onto."
+            ), ACCENT);
+            return;
+        }
+        if (p == null) { writeClipped("No character.", x, y, RIGHT_W, FG); return; }
+        y = writeClipped(p.name(), x, y, RIGHT_W, ACCENT); y++;
+        y = writeClipped(map == null ? "" : map.name(), x, y, RIGHT_W, FG); y++;
+        y = writeClipped(Time.formatClock(world.now()), x, y, RIGHT_W, DIM); y++;
+        y = writeClipped("weather: " + (map == null ? "?" : map.weather().label()), x, y, RIGHT_W, DIM); y += 2;
+
+        y = writeClipped("Holding:", x, y, RIGHT_W, DIM); y++;
+        ActorComponent ac = p.getComponent(ActorComponent.class);
+        if (ac == null || ac.heldIds().isEmpty()) {
+            y = writeClipped("(nothing — , takes)", x, y, RIGHT_W, FG); y++;
+        } else {
+            int shown = 0;
+            for (EntityId held : ac.heldIds()) {
+                Entity e = world.entity(held).orElse(null);
+                if (e == null) continue;
+                y = writeClipped("- " + e.name(), x, y, RIGHT_W, FG); y++;
+                if (++shown >= 6) { y = writeClipped("...", x, y, RIGHT_W, DIM); y++; break; }
+            }
+        }
+        y += 1;
+
+        if (debug) {
+            y = renderDebug(p, x, y);
+        } else {
+            y = writeClipped("Look:", x, y, RIGHT_W, DIM); y++;
+            String look;
+            if (examineTarget != null) {
+                look = Examine.describe(world, p.id(), examineTarget);
+            } else {
+                look = "Press x to examine nearby things.";
+            }
+            for (String line : wrap(look, RIGHT_W)) {
+                if (y >= MAP_Y + MAP_H) break;
+                y = writeClipped(line, x, y, RIGHT_W, FG); y++;
+            }
+        }
+    }
+
+    private void renderInventory(Entity p, int x, int y) {
+        y = writeClipped("Pack", x, y, RIGHT_W, ACCENT); y++;
+        ActorComponent ac = p.getComponent(ActorComponent.class);
+        List<EntityId> held = ac == null ? List.of() : List.copyOf(ac.heldIds());
+        if (held.isEmpty()) {
+            y = writeClipped("(empty)", x, y, RIGHT_W, FG); y++;
+        } else {
+            int shown = 0;
+            for (int i = 0; i < held.size(); i++) {
+                Entity e = world.entity(held.get(i)).orElse(null);
+                if (e == null) continue;
+                String marker = i == inventorySelected ? ">" : " ";
+                String line = marker + (i + 1) + " " + e.name();
+                y = writeClipped(line, x, y, RIGHT_W, i == inventorySelected ? ACCENT : FG); y++;
+                if (++shown >= 14) {
+                    if (held.size() > shown) { y = writeClipped("+" + (held.size() - shown) + " more", x, y, RIGHT_W, DIM); y++; }
+                    break;
+                }
+            }
+        }
+        y++;
+        y = writeClipped("1-9 examine", x, y, RIGHT_W, DIM); y++;
+        y = writeClipped("d drop selected", x, y, RIGHT_W, DIM); y++;
+        y = writeClipped("i close", x, y, RIGHT_W, DIM); y++;
+    }
+
+    private int renderDebug(Entity p, int x, int y) {
+        Color dc = DEBUG_FG;
+        y = writeClipped("[DEBUG — developer only]", x, y, RIGHT_W, dc); y++;
+        y = writeClipped("seed " + world.seed() + " tick " + world.now(), x, y, RIGHT_W, dc); y++;
+        int active = 0, persistent = 0, abstractCount = 0;
+        for (Entity e : world.entities()) {
+            switch (sim.lodOf(e)) {
+                case ACTIVE -> active++;
+                case PERSISTENT -> persistent++;
+                case ABSTRACT -> abstractCount++;
+            }
+        }
+        y = writeClipped("LOD A/P/Ab: " + active + "/" + persistent + "/" + abstractCount, x, y, RIGHT_W, dc); y++;
+        y = writeClipped("entities " + world.entityCount() + " maps " + world.maps().size(), x, y, RIGHT_W, dc); y++;
+        y = writeClipped("interp: " + sim.interpretations().interpreter().getClass().getSimpleName(), x, y, RIGHT_W, dc); y += 1;
+
+        EntityId target = examineTarget;
+        if (target == null) {
+            PositionComponent pp = p.getComponent(PositionComponent.class);
+            if (pp != null) {
+                var here = world.entitiesAt(pp.mapId(), pp.pos()).stream()
+                        .filter(e -> !e.id().equals(p.id())).findFirst();
+                target = here.map(Entity::id).orElse(null);
+            }
+        }
+        if (target != null) {
+            Entity t = world.entity(target).orElse(null);
+            if (t != null) {
+                y = writeClipped("target: " + t.name() + " " + t.id(), x, y, RIGHT_W, dc); y++;
+                MatterComponent m = t.getComponent(MatterComponent.class);
+                if (m != null) {
+                    y = writeClipped("mass " + String.format("%.2f", m.massKg()) + "kg", x, y, RIGHT_W, dc); y++;
+                    for (String line : wrap("tags: " + String.join(" ", m.tags()), RIGHT_W)) {
+                        y = writeClipped(line, x, y, RIGHT_W, dc); if (++y > MAP_Y + MAP_H) return y;
+                    }
+                }
+                LongevityComponent lv = t.getComponent(LongevityComponent.class);
+                if (lv != null) {
+                    y = writeClipped("longevity left: " + Time.describeDurationTicks(lv.remainingTicks(world.now())), x, y, RIGHT_W, dc); y++;
+                }
+                y = writeClipped("familiarity(yours): " + Foundations.familiarityOf(world, p.id(), target).name(), x, y, RIGHT_W, dc); y++;
+                for (var claim : world.claimsOver(target)) {
+                    Entity holder = world.entity(claim.holderId()).orElse(null);
+                    y = writeClipped("sovereign: " + (holder == null ? claim.holderId().toString() : holder.name())
+                            + " via " + claim.source() + " (" + claim.strength() + ")", x, y, RIGHT_W, dc);
+                    y++; if (y >= MAP_Y + MAP_H) return y;
+                }
+                for (var conn : world.connectionsInvolving(target)) {
+                    y = writeClipped("conn: " + conn, x, y, RIGHT_W, dc);
+                    y++; if (y >= MAP_Y + MAP_H) return y;
+                }
+                SpiritComponent sc = t.getComponent(SpiritComponent.class);
+                if (sc != null) {
+                    y = writeClipped("spirit affinity: " + sc.affinity() + (sc.isBound() ? " bound->" + sc.boundHostId() : " free"), x, y, RIGHT_W, dc); y++;
+                }
+            }
+        }
+        if (y < MAP_Y + MAP_H) {
+            y += 1;
+            var debugLog = world.debugLog();
+            for (int i = Math.max(0, debugLog.size() - 6); i < debugLog.size() && y < MAP_Y + MAP_H; i++) {
+                for (String line : wrap(debugLog.get(i), RIGHT_W)) {
+                    if (y >= MAP_Y + MAP_H) break;
+                    y = writeClipped(line, x, y, RIGHT_W, dc); y++;
+                }
+            }
+        }
+        return y;
+    }
+
+    private void renderLog() {
+        hline(0, LOG_Y - 1, W - 1, DIM);
+        int from = Math.max(0, log.size() - LOG_H);
+        int y = LOG_Y;
+        for (int i = from; i < log.size(); i++) {
+            writeClipped(log.get(i), 1, y++, W - 2, FG);
+        }
+    }
+
+    private void renderBottom() {
+        String bottom;
+        if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
+        else if (mode == Mode.WRITE) bottom = "Write: " + input + "_   (Enter to write, Esc to cancel)";
+        else bottom = "arrows/hjkl move · x examine · , take · d drop · i pack · s speak · w write · B break · r read · c combine · p plant · space pause · ? help · ` debug";
+        writeClipped(bottom, 1, H - 1, W - 2, DIM);
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private int writeClipped(String s, int x, int y, int maxWidth, Color fg) {
+        if (y >= H || y < 0) return y + 1;
+        String clean = sanitizeForPanel(s);
+        String clipped = clean.length() > maxWidth ? clean.substring(0, maxWidth) : clean;
+        panel.write(clipped, x, y, fg, BG);
+        return y + 1;
+    }
+
+    /**
+     * AsciiPanel is CP437: characters must be < 256 and most Latin-1 punctuation
+     * renders as the wrong glyph. Normalize everything at this single choke point
+     * so any string (log lines, examinations, debug text) is safe to display.
+     */
+    static String sanitizeForPanel(String s) {
+        StringBuilder out = new StringBuilder(s.length());
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            switch (c) {
+                case '—', '–' -> out.append('-');
+                case '‘', '’', '‚' -> out.append('\'');
+                case '“', '”' -> out.append('"');
+                case '…' -> out.append("...");
+                case '·' -> out.append('|');
+                case '§' -> out.append("s.");
+                case '×' -> out.append('x');
+                default -> out.append(c < 256 ? c : '-');
+            }
+        }
+        return out.toString();
+    }
+
+    private int writePanelLines(int x, int y, int width, List<String> lines, Color fg) {
+        for (String line : lines) {
+            for (String wrapped : wrap(line, width)) {
+                if (y >= MAP_Y + MAP_H) return y;
+                y = writeClipped(wrapped, x, y, width, fg);
+            }
+        }
+        return y;
+    }
+
+    private void hline(int x0, int y, int x1, Color fg) {
+        for (int x = x0; x <= x1 && x < W; x++) panel.write('-', x, y, fg, BG);
+    }
+
+    private static int clamp(int v, int lo, int hi) { return Math.max(lo, Math.min(hi, v)); }
+
+    static List<String> wrap(String text, int width) {
+        List<String> out = new ArrayList<>();
+        if (text == null || text.isBlank()) { out.add(""); return out; }
+        String[] words = text.split("\\s+");
+        StringBuilder line = new StringBuilder();
+        for (String word : words) {
+            if (word.length() > width) {
+                if (!line.isEmpty()) { out.add(line.toString()); line.setLength(0); }
+                while (word.length() > width) { out.add(word.substring(0, width)); word = word.substring(width); }
+                line.append(word);
+            } else if (line.isEmpty()) {
+                line.append(word);
+            } else if (line.length() + 1 + word.length() <= width) {
+                line.append(' ').append(word);
+            } else {
+                out.add(line.toString());
+                line.setLength(0);
+                line.append(word);
+            }
+        }
+        if (!line.isEmpty() || out.isEmpty()) out.add(line.toString());
+        return out;
+    }
+}

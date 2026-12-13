@@ -1,0 +1,42 @@
+# Metamagic — Development History and Handoff
+
+Snapshot from the creator's ChatGPT design and playtesting discussions, December 13, 2026. This supplements notes.md and AUDIT.md; it does not certify current code. The newest source must be audited directly.
+
+## Design rationale
+
+A persistent community ASCII sandbox inspired by Pact, Dwarf Fortress Adventure Mode, UnReal World, A Darker Shade of Magic, The Magicians, Jujutsu Kaisen and The Dresden Files. Intended as a base for communities such as punix, tilde.town and cntrclub, not AAA or a mandatory story/win condition. Generate a world and live in it; multiple characters can inhabit the same world. Magic depth before geography breadth. Regional overworld/local maps, separate building floors rather than universal Z-levels. Prefer existing suitable generation libraries if available. Cities, major roads, humans primarily there; wild animals generally avoid settlements; spirits follow affinities. Component entities rather than rigid classes. Mass and tags, no voxel physics. Crafting should depend on parts, method, tools, experience and time; tags reflect results. Keyboard ASCII with readable colors. Multiplayer late/optional.
+
+Simulation LOD intention: detailed nearby simulation, persistent relevant entities and histories, aggregate distant events/statistics with consistent deferred detail generation. Player-planted trees grow in absence; previously known people/places should reflect meaningful events on return. Distant unexplored regions need not simulate every birth/death. Known NPCs frozen in place is a limited prototype, not full fulfillment. Real-time discrete ticks tentatively favored, but waiting/grinding should not dominate play. The initial 600 ms per in-game minute was too fast (36 seconds per game hour, 14.4 real minutes per game day). Slower pace and pausing during text input/reading are candidates, not finalized rates.
+
+## Initial prototype
+
+Previous OpenCode agent reported a Java 21 Maven Wrapper project, vendored AsciiPanel, seeded generator, components, LOD, persistence, rule interpreter and optional OpenAI-compatible LLM adapter. Reported 21 tests, smoke passes and GUI launch. Creator successfully launched using `./mvnw compile exec:java` from project root. No need to compile Main.java manually.
+
+## Actual creator playtesting
+
+- Liked the muted colors; preserve them. Window/canvas too small, fullscreen left large blank area. Scale while retaining proportions/readability.
+- Design instructions leaked into game: 'magic is discovered, not chosen', hidden truth reminders, raw perceived meanings. Show observable events instead.
+- Breaking did almost nothing, required no effort, could be repeated. Need coherent resistance/tool/capability and consequences, not elaborate physics.
+- One touch or double examination gave intimate familiarity; avoid grinding and redundant knowledge.
+- Uppercase B broke things and moved diagonally due to lowercase b dispatch.
+- Human descriptions duplicated names and described humans as 'living, cloth'; avoid raw tag dumps and unnatural English.
+- Iron sword blocked its tile while pickup required standing on it. Make reachable objects collectible.
+- No usable inventory selection; distinguish carrying and holding eventually (limits open).
+- Entering/exiting house doors trapped the player via incorrect arrival side. Verify actual round-trip movement, multiple buildings/floors and seeds.
+- Unable to test deeper simulation because basic interactions obstructed play.
+
+## Earlier source review findings (old ZIP)
+
+Reported by ChatGPT's review of the earlier source, not a claim about current files: LOD labels did not gate global growth/expiry work; tree persistence test never moved the player; location queries scanned whole registry; normal generator made one settlement; wars basic population loss/rubble, possible one-time damage flag; payment validator checked proposed rather than paid costs, other gain kinds potentially bypassed check; pickup granted firsthand plus connection immediately triggering INTIMATE; breaking shaved 2% mass and added tag; crafting combined tags/mass; synchronous LLM requests with regex parsing and silent fallback, limited effect parameters; GUI tick 600 ms and continued during text entry. Review did not independently run tests or GUI. See AUDIT.md for agent's own subsequent findings.
+
+## Latest reported repair pass
+
+The previous agent acknowledged overstating completion. Its supplied AUDIT.md reports 31 passing JUnit tests, headless smoke, and GUI launch; key handling was inspected but not automated by actual keystrokes. Reported repairs: costs applied and verified before certain benefits; familiarity requires longer history for INTIMATE; capability-tiered breaking; behavioral LOD and off-map tests; prose cleanup; uppercase B dispatch; adjacent pickup; pack overlay; spatial indexes rebuilt on load; door/stair round-trip tests; more coherent joining; documentation corrected. The current source has not been independently verified here. The agent did not reproduce the observed door softlock in its test. Fullscreen scaling is not listed as repaired. Documentation may be stale (ARCHITECTURE.md still lists 21 tests and mentions unbounded held inventory).
+
+## What remains important
+
+Verify reported repairs before changing code. In particular, payment applies to EVERY magical benefit, not only ADD_TAG and SET_WEATHER; verify cost/benefit association, multiple effects, invalid targets and unintended lost costs. A global registry loop that skips work is not automatically efficient LOD; measure and inspect. Persistent NPC behavior, real crafting, semantic LLM judgment, contracts, spirit attitudes, weather effects, death metaphysics and overworld view remain incomplete per audit. Current LLM fallback, regex parsing and synchronous HTTP are explicitly provisional. Do not equate keyword matching with semantic interpretation. Latest creator preference: small local model with main JSON prompt and task-specific prompts, editable, straightforward. Actual model behavior needs testing. No finalized tick rate or inventory limits. Simplified expiry-to-remnant accepted. Nothing is free is explicit law.
+
+## Development culture
+
+Creator was frustrated by a 'painted Western town' facade: impressive first 30 seconds, shallow systems underneath, misleading tests and overconfident completion reports. Prefer fewer real features, transparent caveats, negative tests, actual playtesting and no unnecessary rewrite. Maintain this history as work progresses. Do not assume the creator's license was legally reviewed; preserve LICENSE.md and third-party notices.

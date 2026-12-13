@@ -1,0 +1,19 @@
+# Build output and local saves
+target/
+*.class
+*.dat
+*.log
+hs_err_pid*
+
+# Local settings and credentials
+.env
+.env.*
+!.env.example
+.idea/
+*.iml
+.classpath
+.project
+.settings/
+.vscode/
+.DS_Store
+Thumbs.db
