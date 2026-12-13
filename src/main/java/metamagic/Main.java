@@ -45,7 +45,7 @@ public final class Main {
             System.out.println("Generated world seed=" + worldSeed + " region=" + world.region().name());
         }
         Simulation sim = new Simulation(world, LlmInterpreter.fromEnvironment());
-        javax.swing.SwingUtilities.invokeLater(() -> new GameUI(sim, savePath).show());
+        javax.swing.SwingUtilities.invokeLater(() -> new GameUI(sim, savePath, Math.toIntExact(longArg(args, "--tick-ms", GameUI.DEFAULT_TICK_MS))).show());
     }
 
     // -------------------------------------------------------------- smoke mode

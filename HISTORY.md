@@ -44,3 +44,7 @@ Creator was frustrated by a 'painted Western town' facade: impressive first 30 s
 ## Pass A — doors and stairs
 
 Corrected street landings, including legacy door targets. Occupied arrivals try nearby tiles or refuse movement. ./mvnw test passed 32 tests including 100 continuous house trips across 20 seeds, upstairs visits and blocked exits.
+
+## Pass A — pacing and display
+
+Default 5000 ms per minute, configurable with --tick-ms and +/- (experimental). Reading, examining, typing, pack, help and debug suspend ticking independently of manual pause. Scalable centered display retains the original palette. Headless keyboard sequence tests included. ./mvnw test passed 33 tests.

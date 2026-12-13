@@ -48,8 +48,24 @@ public final class GameUI {
 
     private final Simulation sim;
     private final World world;
-    private final AsciiPanel panel = new AsciiPanel(W, H);
-    private final JFrame frame = new JFrame("Metamagic");
+    public static final int DEFAULT_TICK_MS = 5000;
+    private final AsciiPanel panel = new AsciiPanel(W, H) {
+        @Override public void paint(Graphics g) {
+            Graphics2D canvas = (Graphics2D) g.create();
+            try {
+                canvas.setColor(BG);
+                canvas.fillRect(0, 0, getWidth(), getHeight());
+                Dimension size = getPreferredSize();
+                double scale = Math.min((double) getWidth() / size.width, (double) getHeight() / size.height);
+                canvas.translate((getWidth() - size.width * scale) / 2, (getHeight() - size.height * scale) / 2);
+                canvas.scale(scale, scale);
+                canvas.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
+                super.paint(canvas);
+            } finally {
+                canvas.dispose();
+            }
+        }
+    };
     private final List<String> log = new ArrayList<>();
     private final StringBuilder input = new StringBuilder();
     private final String savePath;
@@ -57,15 +73,20 @@ public final class GameUI {
     private boolean debug = false;
     private boolean paused = false;
     private boolean help = false;
-    private int delayMs = 600;
-    private Timer timer;
+    private boolean looking;
+    private List<String> reading = List.of();
+    private int page;
+    private static final int PAGE_LINES = MAP_H - 2;
+    private final Timer timer;
 
     private EntityId examineTarget;
     private int examineIndex = -1;
     private boolean inventoryOpen = false;
     private int inventorySelected = 0;
 
-    public GameUI(Simulation sim, String savePath) {
+    public GameUI(Simulation sim, String savePath, int delayMs) {
+        if (delayMs < 50 || delayMs > 60000) throw new IllegalArgumentException("--tick-ms must be 50 to 60000");
+        timer = new Timer(delayMs, e -> tick());
         this.sim = sim;
         this.world = sim.world();
         this.savePath = savePath == null ? "metamagic-save.dat" : savePath;
@@ -75,11 +96,6 @@ public final class GameUI {
         panel.addKeyListener(new KeyAdapter() {
             @Override public void keyPressed(KeyEvent e) { onKey(e); }
         });
-        frame.add(panel);
-        frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
-        frame.pack();
-        frame.setResizable(false);
-
         addLog("Metamagic.");
         Pos sc = world.region().settlementCell();
         addLog("Region: " + world.region().name() + "; nearby settlement: "
@@ -88,22 +104,52 @@ public final class GameUI {
     }
 
     public void show() {
+        JFrame frame = new JFrame("Metamagic");
+        frame.add(panel);
+        frame.setDefaultCloseOperation(WindowConstants.EXIT_ON_CLOSE);
+        frame.pack();
+        Rectangle screen = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        frame.setSize(Math.min(screen.width, 1080), Math.min(screen.height, 1000));
+        frame.setLocationRelativeTo(null);
         frame.setVisible(true);
         panel.requestFocusInWindow();
-        timer = new Timer(delayMs, e -> {
-            if (!paused) {
-                sim.tick();
-                for (String news : world.drainNews()) addLog("News: " + news);
-            }
-            render();
-        });
-        timer.start();
         render();
+        schedule();
+    }
+
+    boolean stopped() {
+        return paused || mode != Mode.NORMAL || inventoryOpen || looking || help || debug || !reading.isEmpty();
+    }
+
+    private void schedule() {
+        if (stopped()) timer.stop();
+        else if (!timer.isRunning()) timer.start();
+    }
+
+    void tick() {
+        if (stopped()) return;
+        sim.tick();
+        for (String news : world.drainNews()) addLog("News: " + news);
+        render();
+        if (panel.isShowing()) schedule();
+    }
+
+    private void speed(int delay) {
+        timer.setInitialDelay(clamp(delay, 50, 60000));
+        timer.setDelay(timer.getInitialDelay());
+        timer.stop();
+        addLog("One game minute every " + timer.getInitialDelay() + " ms.");
     }
 
     // ------------------------------------------------------------------ input
 
-    private void onKey(KeyEvent e) {
+    void onKey(KeyEvent e) {
+        handleKey(e);
+        render();
+        if (panel.isShowing()) schedule();
+    }
+
+    private void handleKey(KeyEvent e) {
         if (e.isControlDown() && e.getKeyCode() == KeyEvent.VK_S) {
             try {
                 FileWorldStore.save(world, Path.of(savePath));
@@ -111,23 +157,33 @@ public final class GameUI {
             } catch (Exception ex) {
                 addLog("Save failed: " + ex.getMessage());
             }
-            render();
             return;
         }
         if (mode != Mode.NORMAL) {
             onKeyInInputMode(e);
-            render();
             return;
         }
-        // Uppercase B is break ONLY. It must be handled before the lowercase
-        // vi-key dispatch, or 'b' (down-left) fires as well.
-        if (e.getKeyChar() == 'B') {
+        int key = e.getKeyCode();
+        char ch = e.getKeyChar();
+        if (!reading.isEmpty()) {
+            if (key == KeyEvent.VK_ESCAPE || key == KeyEvent.VK_ENTER || ch == 'r') reading = List.of();
+            else if (key == KeyEvent.VK_RIGHT || key == KeyEvent.VK_DOWN) page = Math.min(page + 1, (reading.size() - 1) / PAGE_LINES);
+            else if (key == KeyEvent.VK_LEFT || key == KeyEvent.VK_UP) page = Math.max(0, page - 1);
+            return;
+        }
+        if (help) {
+            if (ch == '?' || key == KeyEvent.VK_ESCAPE) help = false;
+            return;
+        }
+        if (inventoryOpen && onKeyInInventory(e)) return;
+        if (key == KeyEvent.VK_ESCAPE) {
+            looking = debug = false;
+            examineTarget = null;
+            examineIndex = -1;
+            return;
+        }
+        if (ch == 'B') {
             doBreak();
-            render();
-            return;
-        }
-        if (inventoryOpen && onKeyInInventory(e)) {
-            render();
             return;
         }
         int dx = 0, dy = 0;
@@ -162,20 +218,20 @@ public final class GameUI {
                     case 'i' -> { inventoryOpen = true; inventorySelected = 0; }
                     case '`' -> debug = !debug;
                     case '?' -> help = !help;
-                    case '+' -> { delayMs = Math.max(50, delayMs / 2); if (timer != null) timer.setDelay(delayMs); }
-                    case '-' -> { delayMs = Math.min(3000, delayMs * 2); if (timer != null) timer.setDelay(delayMs); }
+                    case '+', '=' -> speed(timer.getInitialDelay() / 2);
+                    case '-' -> speed(timer.getInitialDelay() * 2);
                     default -> { }
                 }
             }
         }
         Entity player = sim.player();
         if (moving && player != null) {
+            looking = false;
             Actions.Result r = Actions.move(world, sim, player.id(), dx, dy);
             r.messages().forEach(this::addLog);
             examineIndex = -1;
             examineTarget = null;
         }
-        render();
     }
 
     /**
@@ -234,7 +290,7 @@ public final class GameUI {
             return;
         }
         char c = e.getKeyChar();
-        if (!Character.isISOControl(c) && input.length() < 90) input.append(c);
+        if (c != KeyEvent.CHAR_UNDEFINED && !Character.isISOControl(c) && input.length() < 90) input.append(c);
     }
 
     private Entity player() { return sim.player(); }
@@ -299,6 +355,15 @@ public final class GameUI {
         addLog("You are holding no sapling. (Saplings grow in meadows and forests.)");
     }
 
+    private void read(EntityId target) {
+        var result = Actions.read(world, player().id(), target);
+        result.messages().forEach(this::addLog);
+        if (result.success()) {
+            reading = wrap(String.join(" ", result.messages()), MAP_W - 2);
+            page = 0;
+        }
+    }
+
     private void doRead() {
         Entity p = player();
         if (p == null) return;
@@ -307,7 +372,7 @@ public final class GameUI {
             for (EntityId held : ac.heldIds()) {
                 Entity e = world.entity(held).orElse(null);
                 if (e != null && e.hasComponent(WritingComponent.class)) {
-                    Actions.read(world, p.id(), held).messages().forEach(this::addLog);
+                    read(held);
                     return;
                 }
             }
@@ -316,7 +381,7 @@ public final class GameUI {
         if (pos != null) {
             for (Entity e : world.entitiesAt(pos.mapId(), pos.pos())) {
                 if (e.hasComponent(WritingComponent.class)) {
-                    Actions.read(world, p.id(), e.id()).messages().forEach(this::addLog);
+                    read(e.id());
                     return;
                 }
             }
@@ -368,6 +433,7 @@ public final class GameUI {
             return Math.abs(ep.x() - pos.x()) + Math.abs(ep.y() - pos.y());
         }).thenComparingLong(e -> e.id().value()));
         if (nearby.isEmpty()) { addLog("Nothing nearby to examine."); examineTarget = null; return; }
+        looking = true;
         examineIndex = (examineIndex + 1) % nearby.size();
         examineTarget = nearby.get(examineIndex).id();
         addLog(Examine.describe(world, p.id(), examineTarget));
@@ -386,6 +452,10 @@ public final class GameUI {
     // ------------------------------------------------------------------ render
 
     private void render() {
+        if (examineTarget != null && world.entity(examineTarget).isEmpty()) {
+            examineTarget = null;
+            looking = false;
+        }
         panel.clear(' ', FG, BG);
         Entity p = player();
         PositionComponent pp = p == null ? null : p.getComponent(PositionComponent.class);
@@ -396,11 +466,17 @@ public final class GameUI {
         String where = map == null ? "?" : map.name();
         String clock = Time.formatClock(world.now());
         String weather = map == null ? "?" : map.weather().label();
-        writeClipped(title + "   " + where + "   tick " + world.now() + " (" + clock + ")   weather: " + weather
-                + (paused ? "   [paused]" : "") + (debug ? "   [DEBUG]" : ""), 1, 0, W - 2, ACCENT);
+        writeClipped(title + (stopped() ? " [paused]" : "") + "  " + where + "  " + clock + "  " + weather,
+                1, 0, W - 2, ACCENT);
         hline(0, 1, W - 1, DIM);
 
-        if (map != null && pp != null) renderMap(map, pp);
+        if (!reading.isEmpty()) {
+            int first = page * PAGE_LINES;
+            for (int i = first; i < Math.min(first + PAGE_LINES, reading.size()); i++)
+                writeClipped(reading.get(i), MAP_X, MAP_Y + i - first, MAP_W, FG);
+            writeClipped("Page " + (page + 1) + "/" + ((reading.size()-1)/PAGE_LINES+1)
+                    + "  Arrows turn pages  Esc closes", MAP_X, MAP_Y + MAP_H - 1, MAP_W, ACCENT);
+        } else if (map != null && pp != null) renderMap(map, pp);
         renderRight(p, map);
         renderLog();
         renderBottom();
@@ -671,7 +747,9 @@ public final class GameUI {
         String bottom;
         if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
         else if (mode == Mode.WRITE) bottom = "Write: " + input + "_   (Enter to write, Esc to cancel)";
-        else bottom = "arrows/hjkl move · x examine · , take · d drop · i pack · s speak · w write · B break · r read · c combine · p plant · space pause · ? help · ` debug";
+        else if (looking) bottom = "x next   , take   B break   r read   Esc or move to finish examining";
+        else bottom = "Arrows move  x look  , take  i pack  s speak  w write  r read  ? help";
+        if (mode != Mode.NORMAL && bottom.length() > W - 2) bottom = bottom.substring(bottom.length() - W + 2);
         writeClipped(bottom, 1, H - 1, W - 2, DIM);
     }
 
