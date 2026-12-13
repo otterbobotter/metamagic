@@ -9,21 +9,19 @@ import metamagic.foundation.Foundations;
 import metamagic.magic.*;
 import metamagic.world.*;
 
-import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.PriorityQueue;
+import metamagic.sim.Durations.Kind;
 import java.util.List;
 import java.util.Set;
 
-/**
- * The living world (§7, §12): an independent clock ticking regardless of player
- * actions (movement does not advance time); nearby entities simulated in
- * detail, encountered/affected entities simulated lightly wherever they are,
- * and distant regions evolved abstractly until approached.
- *
- * <p>Tick = 1 in-game minute (provisional, see core.Time). Rendering/input
- * live elsewhere; this class has no UI dependencies and is fully testable headless.
- */
+/** Simulation advances between scheduled events only when an action spends time. */
 public final class Simulation {
     private final World world;
+    private final Durations durations;
+    private final Turns turns;
+    public Turns turns() { return turns; }
+    public Durations durations() { return durations; }
     private final InterpretationService interpretationService;
 
     public Simulation(World world) {
@@ -31,7 +29,13 @@ public final class Simulation {
     }
 
     public Simulation(World world, Interpreter interpreter) {
+        this(world, interpreter, new Durations());
+    }
+
+    public Simulation(World world, Interpreter interpreter, Durations durations) {
         this.world = world;
+        this.durations = durations;
+        this.turns = new Turns(this);
         this.interpretationService = new InterpretationService(world, interpreter);
     }
 
@@ -58,35 +62,97 @@ public final class Simulation {
         return entity.playerTouched() ? Lod.PERSISTENT : Lod.ABSTRACT;
     }
 
-    public void tick() {
-        world.advanceTick();
-        long now = world.now();
+    /** Minute-sized advance for older scenarios. */
+    public void tick() { advance(60); }
 
-        // Simulation LOD (§12) is behavioral, not just a label:
-        //   ACTIVE     — full individual simulation (expiry, growth, autonomous behavior).
-        //   PERSISTENT — encountered/affected before: expiry + growth only, no behavior.
-        //                (The planted tree keeps growing; the remembered wolf does not wander.)
-        //   ABSTRACT   — no per-entity simulation at all. When an entity becomes
-        //                active/persistent again, age-based systems (expiry, growth stages
-        //                computed from timestamps) catch up in one step; region-level
-        //                statistics evolve abstractly below in the meantime.
-        for (Entity e : List.copyOf(world.entities())) {
+    // Equal timestamps resolve expiry, growth, actors in ID order, weather, then region events.
+    private enum Phase { EXPIRY, GROWTH, ACTOR, WEATHER, REGION }
+    private record Event(long at, Phase priority, long order, int repeat, java.util.function.BooleanSupplier run) {}
+
+    private static long next(long now, int interval) {
+        return now + interval - now % interval;
+    }
+
+    /** Schedule actual work, never a loop over elapsed seconds or minutes. */
+    public void advance(long seconds) {
+        if (seconds <= 0) throw new IllegalArgumentException("Duration must be positive");
+        long start = world.seconds();
+        long end = Math.addExact(start, seconds);
+        Entity player = player();
+        if (player != null) {
+            var life = player.getComponent(LongevityComponent.class);
+            if (life != null && life.expiryTick() <= end / 60 && life.expiryTick() > world.now())
+                end = life.expiryTick() * 60;
+        }
+        var queue = new PriorityQueue<Event>(Comparator.comparingLong(Event::at)
+                .thenComparing(Event::priority).thenComparingLong(Event::order));
+        String mapId = currentMapId();
+        LocalMap map = mapId == null ? null : world.requireMap(mapId);
+
+        // Distant dates only need a pass when a minute boundary is crossed.
+        var candidates = end / 60 != world.now() ? world.entities()
+                : map == null ? List.<Entity>of() : world.entitiesOnMap(mapId);
+        for (Entity e : candidates) {
             Lod lod = lodOf(e);
             if (lod == Lod.ABSTRACT) continue;
+            long id = e.id().value();
+            var life = e.getComponent(LongevityComponent.class);
+            long until = end / 60;
+            if (life != null && life.expiryTick() <= until) {
+                until = life.expiryTick() - 1;
+                queue.add(new Event(Math.max(start, life.expiryTick() * 60), Phase.EXPIRY, id, 0,
+                        () -> Foundations.expireIfDue(world, e.id())));
+            }
+            var plant = e.getComponent(PlantComponent.class);
+            if (plant != null && plant.growthStage() < 2 && until > plant.lastGrowthMinute()) {
+                long through = until;
+                long maturity = plant.plantedTick() + 1501;
+                queue.add(new Event(Math.max(start, Math.min(through, maturity) * 60), Phase.GROWTH, id, 0,
+                        () -> { grow(e, through); return false; }));
+            }
+            if (lod != Lod.ACTIVE || !e.hasComponent(PositionComponent.class)) continue;
+            int every = interval(e);
+            if (every > 0 && next(start, every) <= end)
+                queue.add(new Event(next(start, every), Phase.ACTOR, id, every, () -> actAutonomously(e)));
+        }
+        if (map != null) {
+            reflectWarDamage(map);
+            int weather = 97 * 60;
+            queue.add(new Event(next(start, weather), Phase.WEATHER, 0, weather, () -> { advanceWeather(map, world.now()); return true; }));
+        }
+        int region = 50 * 60;
+        queue.add(new Event(next(start, region), Phase.REGION, 0, region, () -> { abstractRegionTick(); return true; }));
+        while (!queue.isEmpty() && queue.peek().at <= end) {
+            Event event = queue.remove();
+            world.advanceTo(event.at);
+            if (!event.run.getAsBoolean()) continue;
+            if (event.repeat > 0 && event.repeat <= end - event.at)
+                queue.add(new Event(event.at + event.repeat, event.priority, event.order, event.repeat, event.run));
+        }
+        world.advanceTo(end);
+    }
+
+    private int interval(Entity e) {
+        var auto = e.getComponent(AutonomousComponent.class);
+        if (auto == null || e == player()) return 0;
+        if (auto.intervalSeconds() > 0) return auto.intervalSeconds();
+        if (e.hasComponent(SpiritComponent.class)) return durations.get(Kind.SPIRIT);
+        var matter = e.getComponent(MatterComponent.class);
+        if (matter != null && matter.hasTag(Tags.ANIMOUS)) return durations.get(Kind.HOST);
+        var actor = e.getComponent(ActorComponent.class);
+        if (actor == null) return 0;
+        return durations.get(actor.isAnimal() ? Kind.ANIMAL : Kind.WANDER);
+    }
+
+    void catchUpMap(String id) {
+        for (Entity e : world.entitiesOnMap(id)) {
+            var life = e.getComponent(LongevityComponent.class);
+            var plant = e.getComponent(PlantComponent.class);
+            long through = life == null ? world.now() : Math.min(world.now(), life.expiryTick() - 1);
+            if (plant != null && plant.lastGrowthMinute() < through) grow(e, through);
             Foundations.expireIfDue(world, e.id());
-            grow(e, now);
-            if (lod == Lod.ACTIVE) actAutonomously(e, now);
         }
-
-        String activeMapId = currentMapId();
-        if (activeMapId != null) {
-            LocalMap active = world.requireMap(activeMapId);
-            advanceWeather(active, now);
-            reflectWarDamage(active);
-        }
-
-        // Abstract evolution of distant regions (§12 Abstract).
-        if (now % 50 == 0) abstractRegionTick();
+        reflectWarDamage(world.requireMap(id));
     }
 
     private String currentMapId() {
@@ -99,64 +165,49 @@ public final class Simulation {
     private void grow(Entity e, long now) {
         PlantComponent plant = e.getComponent(PlantComponent.class);
         if (plant == null) return;
-        long age = now - plant.plantedTick();
-        int stage = age > 1500 ? 2 : age > 150 ? 1 : 0; // provisional thresholds (experiment, §54)
-        if (stage == plant.growthStage()) {
-            if (stage < 2) {
-                MatterComponent m = e.getComponent(MatterComponent.class);
-                if (m != null) m.addMassKg(0.002);
+        long from = plant.lastGrowthMinute();
+        long young = plant.plantedTick() + 151, mature = plant.plantedTick() + 1501;
+        MatterComponent matter = e.getComponent(MatterComponent.class);
+        if (plant.growthStage() == 0) {
+            if (matter != null) matter.addMassKg(0.002 * Math.max(0, Math.min(now, young - 1) - from));
+            if (now >= young) {
+                plant.setGrowthStage(1);
+                if (matter != null) matter.setMassKg(Math.max(15, matter.massKg()));
+                if (e.name().contains("sapling")) e.setName("young tree");
+                e.addHistory(young, null, "grew");
             }
-            return;
         }
-        plant.setGrowthStage(stage);
-        MatterComponent m = e.getComponent(MatterComponent.class);
-        if (m != null) {
-            if (stage == 2) { m.addTag(Tags.TREE); m.setMassKg(Math.max(m.massKg(), 200)); }
-            if (stage == 1) m.setMassKg(Math.max(m.massKg(), 15));
+        if (plant.growthStage() == 1) {
+            if (matter != null) matter.addMassKg(0.002 * Math.max(0, Math.min(now, mature - 1) - Math.max(from, young)));
+            if (now >= mature) {
+                plant.setGrowthStage(2);
+                if (matter != null) {
+                    matter.addTag(Tags.TREE);
+                    matter.setMassKg(Math.max(200, matter.massKg()));
+                }
+                if (e.name().contains("young tree")) e.setName("tree");
+                if (e.hasComponent(ItemComponent.class)) e.addComponent(new ItemComponent('T', true, "A mature tree."));
+                e.addHistory(mature, null, "grew to maturity");
+            }
         }
-        String newName = switch (stage) {
-            case 1 -> e.name().contains("sapling") ? "young tree" : e.name();
-            case 2 -> e.name().contains("young tree") ? "tree" : e.name().contains("sapling") ? "tree" : e.name();
-            default -> e.name();
-        };
-        e.setName(newName);
-        // replace presentation for mature trees
-        if (stage == 2 && e.hasComponent(ItemComponent.class)) {
-            e.addComponent(new ItemComponent('T', true, "A mature tree."));
-        }
-        e.addHistory(now, null, stage == 2 ? "grew to maturity" : "grew");
+        plant.grownThrough(now);
     }
 
-    private void actAutonomously(Entity e, long now) {
-        AutonomousComponent auto = e.getComponent(AutonomousComponent.class);
+    /** Return false when no more work is needed during this advance. */
+    private boolean actAutonomously(Entity e) {
         PositionComponent pos = e.getComponent(PositionComponent.class);
-        if (auto == null || pos == null) return;
-        Entity player = player();
-        if (player != null && player.id().equals(e.id())) return; // the player is not autonomous
-        int every = Math.max(1, auto.actEveryTicks());
-        if ((now + (e.id().value() % every)) % every != 0) return;
-
+        var life = e.getComponent(LongevityComponent.class);
+        if (pos == null || (life != null && life.expiredAt(world.now()))) return false;
         SpiritComponent spirit = e.getComponent(SpiritComponent.class);
         if (spirit != null && !spirit.isBound()) {
-            driftSpirit(e, pos, spirit.affinity());
-            return;
+            var target = nearestAffinityTile(world.requireMap(pos.mapId()), pos.pos(), spirit.affinity());
+            // Terrain is static during one advance.
+            if (target == null || target.equals(pos.pos())) return false;
+            stepToward(e, pos, target);
+            return !target.equals(pos.pos());
         }
-        MatterComponent matter = e.getComponent(MatterComponent.class);
-        if (matter != null && matter.hasTag(Tags.ANIMOUS)) {
-            wanderStep(e, pos); // a spirit-haunted object shifts about on its own (§10 example)
-            return;
-        }
-        ActorComponent actor = e.getComponent(ActorComponent.class);
-        if (actor != null && !actor.isPlayerCharacter()) {
-            wanderStep(e, pos);
-        }
-    }
-
-    private void driftSpirit(Entity e, PositionComponent pos, SpiritAffinity affinity) {
-        LocalMap map = world.requireMap(pos.mapId());
-        Pos target = nearestAffinityTile(map, pos.pos(), affinity);
-        if (target == null || target.equals(pos.pos())) return;
-        stepToward(e, pos, target);
+        wanderStep(e, pos);
+        return true;
     }
 
     private Pos nearestAffinityTile(LocalMap map, Pos from, SpiritAffinity affinity) {
@@ -177,6 +228,7 @@ public final class Simulation {
                 };
                 if (!matches) continue;
                 int d = Math.abs(x - from.x()) + Math.abs(y - from.y());
+                if (d == 0) return from;
                 if (d < bestDist) { bestDist = d; best = new Pos(x, y); }
             }
         }
@@ -214,7 +266,6 @@ public final class Simulation {
     }
 
     private void advanceWeather(LocalMap map, long now) {
-        if (now % 97 != 0) return;
         Weather current = map.weather();
         Weather next = current;
         int roll = world.rng().nextInt(100);
@@ -272,6 +323,7 @@ public final class Simulation {
                     cell.addHistory("war broke out");
                     world.addNews("War has broken out in " + cell.settlementName() + ".");
                     world.debug("abstract event: war in " + cell.settlementName());
+                    if (currentMapId() != null) reflectWarDamage(world.requireMap(currentMapId()));
                 } else if (cell.atWar() && world.rng().nextInt(800) == 0) {
                     cell.setAtWar(false);
                     cell.addHistory("the war ended");

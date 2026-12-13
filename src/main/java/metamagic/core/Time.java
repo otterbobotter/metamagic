@@ -1,12 +1,6 @@
 package metamagic.core;
 
-/**
- * World-clock conventions (provisional, §7): the world ticks independently of
- * the player; 1 tick = 1 in-game minute. Tick rate in real time and action
- * durations are delegated/undecided — the UI currently advances 1 tick every
- * 500ms and lets the player pause/speed up. Longevity (§18) is stored as an
- * absolute expiry tick, so unit choices here must stay stable once worlds exist.
- */
+/** Absolute dates use minutes for save compatibility. Action durations use seconds. */
 public final class Time {
     private Time() {}
     public static final long TICKS_PER_HOUR = 60;
@@ -27,10 +21,11 @@ public final class Time {
         return ((ticks % TICKS_PER_YEAR) / TICKS_PER_DAY) + " days";
     }
 
-    public static String formatClock(long tick) {
+    public static String formatClock(long seconds) {
+        long tick = seconds / 60;
         long minuteOfDay = tick % TICKS_PER_DAY;
         long day = (tick / TICKS_PER_DAY) % 365 + 1;
         long year = tick / TICKS_PER_YEAR + 1;
-        return String.format("Year %d, Day %d, %02d:%02d", year, day, minuteOfDay / 60, minuteOfDay % 60);
+        return String.format("Year %d, Day %d, %02d:%02d:%02d", year, day, minuteOfDay / 60, minuteOfDay % 60, seconds % 60);
     }
 }

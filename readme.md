@@ -63,19 +63,29 @@ Requires a JDK 21 or newer. No system Maven install needed.
 ./mvnw compile exec:java -Dexec.args="--load metamagic-save.dat"
 ```
 
-### Pass A playtest
+### Turn-based playtest
 
-Run `./mvnw compile exec:java -Dexec.args="--seed 42 --tick-ms 5000"`.
-One game minute takes five real seconds by default. Use `--tick-ms` for a
-different starting interval (50–60000 ms). In play, `+` speeds up and `-`
-slows down. Space toggles manual pause. Reading, examining, typing, the
-pack, help and debug pause time independently. Escape closes the current
-interaction. Manual pause survives closing a panel.
+Run `./mvnw compile exec:java -Dexec.args="--seed 42"`. The clock advances
+only when you act. Try three steps, then wait six seconds with `.`.
+Open the pack or compose a message and take as long as you need. Submitting
+speech or writing and opening a text to read spend simulated time.
+Paging, selecting, and cancelling an unsubmitted action are free.
+
+For a longer wait press Space, enter a duration such as `45s`, `5m` or
+`2h`, then Enter. The current limit is one day per wait. Long actions
+pause after 30 simulated seconds. Space spends another interval, Enter
+finishes the remaining work and Esc stops it. Time spent stays spent.
+Finish or stop before saving.
+
+To tune the provisional values, edit [durations.properties](durations.properties)
+and run `./mvnw compile exec:java -Dexec.args="--durations durations.properties"`.
+Omitted entries use defaults. Changes take effect at launch. The old
+`--tick-ms` option has been retired.
 
 | Keys | Action |
 |---|---|
 | Arrows or hjkl, yubn | Walk, including diagonals. Walk onto doors and stairs. Step away and back if you arrive on a doorway. Walk off a map edge to travel. |
-| x, then comma or uppercase B | Cycle nearby objects and take or break the selected one. Escape or move to finish looking. Lowercase b moves diagonally. |
+| x, then Enter, comma or uppercase B | Cycle nearby objects for free, then examine, take or break the selected one. Escape or move to finish looking. Lowercase b moves diagonally. |
 | i | Open the pack. Up/down or k/j scroll through all items. Use x to examine, d to drop, B to break, p to set down a sapling. |
 | c | Open the pack, press c on the first ingredient and c on a different one. Escape cancels. |
 | r | Read the examined object, writing underfoot or held writing. Arrows turn pages. |
@@ -104,7 +114,7 @@ Early development. What exists: seeded regional world generation (abstract
 overworld + deferred detailed local maps + building floors), component-based
 entities, the six foundations as data (mass+tags, expiry timestamps,
 knowledge/connection/sovereignty records), spirits that gather by affinity
-and history, an independent world clock with three behavioral simulation
+and history, a turn-based clock with three behavioral simulation
 levels, persistent worlds that outlive characters, capability-gated ordinary
 actions (breaking things you actually could break), and a keyword-based
 spirit-resonance baseline with an optional LLM judge behind the same laws

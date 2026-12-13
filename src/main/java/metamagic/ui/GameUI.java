@@ -10,6 +10,8 @@ import metamagic.foundation.Foundations;
 import metamagic.magic.SpiritAffinity;
 import metamagic.persistence.FileWorldStore;
 import metamagic.sim.Actions;
+import metamagic.sim.Durations.Kind;
+import metamagic.sim.Turns;
 import metamagic.sim.Examine;
 import metamagic.sim.Lod;
 import metamagic.sim.Simulation;
@@ -44,11 +46,10 @@ public final class GameUI {
     private static final Color ACCENT = new Color(214, 178, 106);
     private static final Color DEBUG_FG = new Color(130, 210, 160);
 
-    private enum Mode { NORMAL, SPEAK, WRITE }
+    private enum Mode { NORMAL, SPEAK, WRITE, WAIT }
 
     private final Simulation sim;
     private final World world;
-    public static final int DEFAULT_TICK_MS = 5000;
     private final AsciiPanel panel = new AsciiPanel(W, H) {
         @Override public void paint(Graphics g) {
             Graphics2D canvas = (Graphics2D) g.create();
@@ -71,13 +72,12 @@ public final class GameUI {
     private final String savePath;
     private Mode mode = Mode.NORMAL;
     private boolean debug = false;
-    private boolean paused = false;
     private boolean help = false;
     private boolean looking;
     private List<String> reading = List.of();
     private int page;
     private static final int PAGE_LINES = MAP_H - 2;
-    private final Timer timer;
+    private final Turns turns;
 
     private EntityId examineTarget;
     private int examineIndex = -1;
@@ -86,9 +86,8 @@ public final class GameUI {
     private EntityId ingredient;
     private EntityId writingOn;
 
-    public GameUI(Simulation sim, String savePath, int delayMs) {
-        if (delayMs < 50 || delayMs > 60000) throw new IllegalArgumentException("--tick-ms must be 50 to 60000");
-        timer = new Timer(delayMs, e -> tick());
+    public GameUI(Simulation sim, String savePath) {
+        turns = sim.turns();
         this.sim = sim;
         this.world = sim.world();
         this.savePath = savePath == null ? "metamagic-save.dat" : savePath;
@@ -116,30 +115,19 @@ public final class GameUI {
         frame.setVisible(true);
         panel.requestFocusInWindow();
         render();
-        schedule();
     }
 
-    boolean stopped() {
-        return paused || mode != Mode.NORMAL || inventoryOpen || looking || help || debug || !reading.isEmpty();
+    private void report(Kind kind, Actions.Result result) {
+        world.drainNews().forEach(this::addLog);
+        result.messages().forEach(this::addLog);
+        if (kind == Kind.READ && result.success() && turns.remaining() == 0) {
+            reading = wrap(String.join(" ", result.messages()), MAP_W - 2);
+            page = 0;
+        }
     }
 
-    private void schedule() {
-        if (stopped()) timer.stop();
-        else if (!timer.isRunning()) timer.start();
-    }
-
-    void tick() {
-        if (stopped()) return;
-        sim.tick();
-        for (String news : world.drainNews()) addLog("News: " + news);
-        render();
-    }
-
-    private void speed(int delay) {
-        timer.setInitialDelay(clamp(delay, 50, 60000));
-        timer.setDelay(timer.getInitialDelay());
-        timer.stop();
-        addLog("One game minute every " + timer.getInitialDelay() + " ms.");
+    private void use(Kind kind, EntityId id) {
+        report(kind, turns.use(kind, id, ""));
     }
 
     // ------------------------------------------------------------------ input
@@ -147,10 +135,19 @@ public final class GameUI {
     void onKey(KeyEvent e) {
         handleKey(e);
         render();
-        if (panel.isShowing()) schedule();
     }
 
     private void handleKey(KeyEvent e) {
+        if (turns.remaining() > 0) {
+            Kind kind = turns.current();
+            switch (e.getKeyCode()) {
+                case KeyEvent.VK_ESCAPE -> { turns.interrupt(); addLog("You stop."); }
+                case KeyEvent.VK_ENTER -> report(kind, turns.resume(true));
+                case KeyEvent.VK_SPACE -> report(kind, turns.resume(false));
+                default -> addLog("Finish or stop first.");
+            }
+            return;
+        }
         if (e.isControlDown() && e.getKeyCode() == KeyEvent.VK_S) {
             try {
                 FileWorldStore.save(world, Path.of(savePath));
@@ -194,7 +191,11 @@ public final class GameUI {
             case KeyEvent.VK_DOWN -> dy = 1;
             case KeyEvent.VK_LEFT -> dx = -1;
             case KeyEvent.VK_RIGHT -> dx = 1;
-            case KeyEvent.VK_SPACE -> { paused = !paused; addLog(paused ? "Paused." : "Resumed."); moving = false; }
+            case KeyEvent.VK_SPACE -> { mode = Mode.WAIT; input.setLength(0); moving = false; }
+            case KeyEvent.VK_ENTER -> {
+                if (looking && examineTarget != null) use(Kind.LOOK, examineTarget);
+                moving = false;
+            }
             default -> {
                 moving = false;
                 char c = e.getKeyChar();
@@ -207,7 +208,7 @@ public final class GameUI {
                     case 'u' -> { dx = 1; dy = -1; moving = true; }
                     case 'b' -> { dx = -1; dy = 1; moving = true; }
                     case 'n' -> { dx = 1; dy = 1; moving = true; }
-                    case '.' -> addLog("You wait.");
+                    case '.' -> report(Kind.WAIT, turns.waitFor(sim.durations().get(Kind.WAIT)));
                     case ',' -> doPickUp();
                     case 'x' -> cycleExamine();
                     case 'd', 'w', 'p' -> heldAction(Character.toLowerCase(c));
@@ -216,8 +217,6 @@ public final class GameUI {
                     case 's' -> { mode = Mode.SPEAK; input.setLength(0); }
                     case '`' -> debug = !debug;
                     case '?' -> help = !help;
-                    case '+', '=' -> speed(timer.getInitialDelay() / 2);
-                    case '-' -> speed(timer.getInitialDelay() * 2);
                     default -> { }
                 }
             }
@@ -225,8 +224,7 @@ public final class GameUI {
         Entity player = sim.player();
         if (moving && player != null) {
             looking = false;
-            Actions.Result r = Actions.move(world, sim, player.id(), dx, dy);
-            r.messages().forEach(this::addLog);
+            report(Kind.MOVE, turns.move(dx, dy));
             examineIndex = -1;
             examineTarget = null;
         }
@@ -259,13 +257,13 @@ public final class GameUI {
         else if (e.getKeyCode() == KeyEvent.VK_DOWN || c == 'j') inventorySelected = Math.min(held.size() - 1, inventorySelected + 1);
         else if (c >= '1' && c <= '9' && c - '1' < held.size()) {
             inventorySelected = c - '1';
-            c = 'x';
+            return;
         }
         EntityId id = held.get(inventorySelected);
         if (ingredient != null && c != 'c' && c != 'x') return;
         switch (c) {
-            case 'x' -> Actions.examine(world, player().id(), id).messages().forEach(this::addLog);
-            case 'B' -> Actions.breakAction(world, sim, player().id(), id, "", java.util.Set.of()).messages().forEach(this::addLog);
+            case 'x' -> use(Kind.LOOK, id);
+            case 'B' -> use(Kind.BREAK, id);
             case 'r' -> read(id);
             case 'd', 'p', 'w' -> useHeld(c, id);
             case 'c' -> {
@@ -273,7 +271,7 @@ public final class GameUI {
                 else if (ingredient == null) ingredient = id;
                 else if (id.equals(ingredient)) addLog("Choose a different object.");
                 else {
-                    Actions.combine(world, player().id(), ingredient, id).messages().forEach(this::addLog);
+                    report(Kind.JOIN, turns.join(ingredient, id));
                     ingredient = null;
                 }
             }
@@ -316,7 +314,7 @@ public final class GameUI {
             input.setLength(0);
             addLog("Writing on " + world.require(id).name() + ". Enter replaces the text. Esc cancels.");
         } else if (action == 'r') read(id);
-        else Actions.drop(world, player().id(), id).messages().forEach(this::addLog);
+        else use(action == 'p' ? Kind.PLANT : Kind.DROP, id);
     }
 
     private void onKeyInInputMode(KeyEvent e) {
@@ -327,12 +325,16 @@ public final class GameUI {
             mode = Mode.NORMAL;
             input.setLength(0);
             if (text.isEmpty()) return;
-            Entity player = sim.player();
-            if (player == null) return;
-            Actions.Result r = was == Mode.SPEAK
-                    ? Actions.speak(world, sim, player.id(), text)
-                    : Actions.write(world, sim, player.id(), writingOn, text);
-            r.messages().forEach(this::addLog);
+            if (was == Mode.WAIT) {
+                try {
+                    int factor = text.endsWith("h") ? 3600 : text.endsWith("m") ? 60 : 1;
+                    int amount = Integer.parseInt(text.replaceFirst("[smh]$", ""));
+                    report(Kind.WAIT, turns.waitFor((long) amount * factor));
+                } catch (NumberFormatException invalid) {
+                    addLog("Enter seconds, minutes or hours, for example 30s, 5m or 2h.");
+                }
+            } else if (was == Mode.SPEAK) report(Kind.SPEAK, turns.speak(text));
+            else report(Kind.WRITE, turns.use(Kind.WRITE, writingOn, text));
             return;
         }
         if (e.getKeyCode() == KeyEvent.VK_BACK_SPACE) {
@@ -380,18 +382,13 @@ public final class GameUI {
             chosen = candidates.stream().filter(e -> e.id().equals(examineTarget)).findFirst().orElse(null);
             if (chosen == null) { addLog("You cannot take that from here."); return; }
         }
-        Actions.pickUp(world, p.id(), chosen.id()).messages().forEach(this::addLog);
+        use(Kind.TAKE, chosen.id());
         looking = false;
         examineTarget = null;
     }
 
     private void read(EntityId target) {
-        var result = Actions.read(world, player().id(), target);
-        result.messages().forEach(this::addLog);
-        if (result.success()) {
-            reading = wrap(String.join(" ", result.messages()), MAP_W - 2);
-            page = 0;
-        }
+        use(Kind.READ, target);
     }
 
     private void doRead() {
@@ -427,7 +424,7 @@ public final class GameUI {
             return;
         }
         if (target == null) { addLog("Nothing here to break. Examine something first (x), then B."); return; }
-        Actions.breakAction(world, sim, p.id(), target, "", java.util.Set.of()).messages().forEach(this::addLog);
+        use(Kind.BREAK, target);
         examineTarget = target;
         looking = true;
     }
@@ -453,7 +450,7 @@ public final class GameUI {
         looking = true;
         examineIndex = (examineIndex + 1) % nearby.size();
         examineTarget = nearby.get(examineIndex).id();
-        Actions.examine(world, p.id(), examineTarget).messages().forEach(this::addLog);
+        addLog(world.require(examineTarget).name() + " (Enter to examine)");
     }
 
     private void addLog(String message) {
@@ -480,9 +477,9 @@ public final class GameUI {
         // top bar
         String title = "METAMAGIC" + (debug ? " [DEBUG]" : "");
         String where = map == null ? "?" : map.name();
-        String clock = Time.formatClock(world.now());
+        String clock = Time.formatClock(world.seconds());
         String weather = map == null ? "?" : map.weather().label();
-        writeClipped(title + (stopped() ? " [paused]" : "") + "  " + where + "  " + clock + "  " + weather,
+        writeClipped(title + "  " + where + "  " + clock + "  " + weather,
                 1, 0, W - 2, ACCENT);
         hline(0, 1, W - 1, DIM);
 
@@ -600,13 +597,13 @@ public final class GameUI {
             y = writePanelLines(x, y, RIGHT_W, List.of(
                     "HELP", "",
                     "Move: arrows / hjkl (+yubn diagonals)",
-                    "x examine nearby (repeat cycles)",
+                    "x select, Enter examine",
                     ", take  d drop  r read",
                     "s speak...  w write... (hold paper/book)",
                     "B break examined / at feet",
                     "c combine two held things",
                     "p plant a held sapling",
-                    "space pause  + / - speed",
+                    ". wait   Space wait...",
                     "Ctrl+S save world",
                     "` debug overlay  ? close help",
                     "i pack / inventory",
@@ -619,7 +616,7 @@ public final class GameUI {
         if (p == null) { writeClipped("No character.", x, y, RIGHT_W, FG); return; }
         y = writeClipped(p.name(), x, y, RIGHT_W, ACCENT); y++;
         y = writeClipped(map == null ? "" : map.name(), x, y, RIGHT_W, FG); y++;
-        y = writeClipped(Time.formatClock(world.now()), x, y, RIGHT_W, DIM); y++;
+        y = writeClipped(Time.formatClock(world.seconds()), x, y, RIGHT_W, DIM); y++;
         y = writeClipped("weather: " + (map == null ? "?" : map.weather().label()), x, y, RIGHT_W, DIM); y += 2;
 
         y = writeClipped("Holding:", x, y, RIGHT_W, DIM); y++;
@@ -759,12 +756,14 @@ public final class GameUI {
 
     private void renderBottom() {
         String bottom;
-        if (!reading.isEmpty()) bottom = "Arrows turn pages   Esc close";
+        if (turns.remaining() > 0) bottom = turns.remaining() + "s left   Space continue   Enter finish   Esc stop";
+        else if (mode == Mode.WAIT) bottom = "Wait (30s, 5m, 2h): " + input + "_   Enter confirm   Esc cancel";
+        else if (!reading.isEmpty()) bottom = "Arrows turn pages   Esc close";
         else if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
         else if (mode == Mode.WRITE) bottom = "Write: " + input + "_   (Enter to write, Esc to cancel)";
-        else if (inventoryOpen) bottom = "Up/down select   1-9 or x examine   Esc close";
-        else if (looking) bottom = "x next   , take   B break   r read   Esc or move to finish examining";
-        else bottom = "Arrows move  x look  , take  i pack  s speak  w write  r read  ? help";
+        else if (inventoryOpen) bottom = "Up/down select   1-9 select   x examine   Esc close";
+        else if (looking) bottom = "x next  Enter examine  , take  B break  r read  Esc close";
+        else bottom = "Arrows move  x look  , take  i pack  s speak  . wait  Space wait...  ? help";
         if (mode != Mode.NORMAL && bottom.length() > W - 2)
             bottom = "... " + input.substring(Math.max(0, input.length() - 51)) + "_  Enter OK  Esc cancel";
         writeClipped(bottom, 1, H - 1, W - 2, DIM);

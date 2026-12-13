@@ -7,6 +7,8 @@ import metamagic.entity.components.*;
 import metamagic.magic.LlmInterpreter;
 import metamagic.persistence.FileWorldStore;
 import metamagic.sim.Actions;
+import metamagic.sim.Durations;
+import metamagic.sim.Durations.Kind;
 import metamagic.sim.Examine;
 import metamagic.sim.Simulation;
 import metamagic.ui.GameUI;
@@ -31,12 +33,13 @@ public final class Main {
         String loadPath = stringArg(args, "--load");
         String savePath = stringArg(args, "--save");
 
+        String config = stringArg(args, "--durations");
+        Durations durations = config == null ? new Durations() : Durations.load(Path.of(config));
+        if (hasArg(args, "--tick-ms")) throw new IllegalArgumentException("Use --durations FILE for turn timing");
         if (smoke) {
-            runSmoke(seed == null ? 42L : seed, ticks, savePath);
+            runSmoke(seed == null ? 42L : seed, ticks, savePath, durations);
             return;
         }
-        int delay = Math.toIntExact(longArg(args, "--tick-ms", GameUI.DEFAULT_TICK_MS));
-        if (delay < 50 || delay > 60000) throw new IllegalArgumentException("--tick-ms must be 50 to 60000");
         World world;
         if (loadPath != null) {
             world = FileWorldStore.load(Path.of(loadPath));
@@ -46,15 +49,15 @@ public final class Main {
             world = WorldGenerator.generate(worldSeed);
             System.out.println("Generated world seed=" + worldSeed + " region=" + world.region().name());
         }
-        Simulation sim = new Simulation(world, LlmInterpreter.fromEnvironment());
-        javax.swing.SwingUtilities.invokeLater(() -> new GameUI(sim, savePath, delay).show());
+        Simulation sim = new Simulation(world, LlmInterpreter.fromEnvironment(), durations);
+        javax.swing.SwingUtilities.invokeLater(() -> new GameUI(sim, savePath).show());
     }
 
     // -------------------------------------------------------------- smoke mode
 
-    static void runSmoke(long seed, int ticks, String savePath) throws Exception {
+    static void runSmoke(long seed, int ticks, String savePath, Durations durations) throws Exception {
         World world = WorldGenerator.generate(seed);
-        Simulation sim = new Simulation(world);
+        Simulation sim = new Simulation(world, new metamagic.magic.RuleBasedInterpreter(), durations);
         Entity player = sim.player();
         System.out.println("== Metamagic smoke (seed=" + seed + ") ==");
         Region region = world.region();
@@ -66,25 +69,26 @@ public final class Main {
         printMap(world, player);
 
         EntityId pid = player.id();
-        say(Actions.move(world, sim, pid, -1, 0));
-        say(Actions.move(world, sim, pid, 0, -1));
-        say(Actions.move(world, sim, pid, 1, 1));
+        say(sim.turns().move(-1, 0));
+        say(sim.turns().move(0, -1));
+        say(sim.turns().move(1, 1));
 
         // find the sword on the plaza and take it
         Optional<Entity> sword = world.entities().stream()
                 .filter(e -> e.name().contains("sword")).findFirst();
         if (sword.isPresent()) {
             moveToward(world, sim, pid, sword.get().id());
-            say(Actions.pickUp(world, pid, sword.get().id()));
+            say(sim.turns().use(Kind.TAKE, sword.get().id(), ""));
             System.out.println("Examine sword: " + Examine.describe(world, pid, sword.get().id()));
-            say(Actions.speak(world, sim, pid, "spirits, bring rain to the fields"));
+            say(sim.turns().speak("spirits, bring rain to the fields"));
         }
         // rock + combine experiment (provisional crafting, §35)
         Optional<Entity> rock = world.entities().stream().filter(e -> e.name().equals("rock")).findFirst();
         if (rock.isPresent() && sword.isPresent()) {
             moveToward(world, sim, pid, rock.get().id());
-            say(Actions.pickUp(world, pid, rock.get().id()));
-            say(Actions.combine(world, pid, sword.get().id(), rock.get().id()));
+            say(sim.turns().use(Kind.TAKE, rock.get().id(), ""));
+            say(sim.turns().join(sword.get().id(), rock.get().id()));
+            if (sim.turns().remaining() > 0) say(sim.turns().resume(true));
         }
 
         // plant growth: find/create a sapling episode
@@ -98,20 +102,20 @@ public final class Main {
         }
         if (sapling.isPresent()) {
             int before = sapling.get().getComponent(PlantComponent.class).growthStage();
-            for (int i = 0; i < 1600; i++) sim.tick();
+            sim.advance(1600 * 60L);
             int after = sapling.get().getComponent(PlantComponent.class).growthStage();
             System.out.println("Sapling growth stage: " + before + " -> " + after + " after 1600 ticks");
-            for (int i = 0; i < ticks; i++) sim.tick();
+            if (ticks > 0) sim.advance(ticks * 60L);
         } else {
-            for (int i = 0; i < ticks; i++) sim.tick();
+            if (ticks > 0) sim.advance(ticks * 60L);
         }
-        System.out.println("After ticks: clock=" + metamagic.core.Time.formatClock(world.now())
+        System.out.println("After ticks: clock=" + metamagic.core.Time.formatClock(world.seconds())
                 + " weather(player map)=" + currentWeather(world, sim));
 
         // travel east off the edge of the start map
         String startMap = player.getComponent(PositionComponent.class).mapId();
         for (int i = 0; i < 70; i++) {
-            Actions.Result r = Actions.move(world, sim, pid, 1, 0);
+            Actions.Result r = sim.turns().move(1, 0);
             if (!r.messages().isEmpty()) say(r);
             String nowMap = player.getComponent(PositionComponent.class).mapId();
             if (!nowMap.equals(startMap)) {
@@ -149,12 +153,12 @@ public final class Main {
             if (!ap.mapId().equals(tp.mapId())) return;
             int dx = Integer.signum(tp.x() - ap.x());
             int dy = Integer.signum(tp.y() - ap.y());
-            if (dx == 0 && dy == 0) return;
-            Actions.Result r = Actions.move(world, sim, actorId, dx, dy);
+            if (Math.max(Math.abs(tp.x()-ap.x()), Math.abs(tp.y()-ap.y())) <= 1) return;
+            Actions.Result r = sim.turns().move(dx, dy);
             if (!r.success()) {
                 // try slipping around: horizontal then vertical
-                Actions.Result r2 = Actions.move(world, sim, actorId, dx, 0);
-                if (!r2.success() && !Actions.move(world, sim, actorId, 0, dy).success()) return;
+                Actions.Result r2 = sim.turns().move(dx, 0);
+                if (!r2.success() && !sim.turns().move(0, dy).success()) return;
             }
         }
     }

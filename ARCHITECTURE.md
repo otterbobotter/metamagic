@@ -24,7 +24,7 @@ external dependencies**: AsciiPanel is vendored under `third_party/asciipanel`
 **Controls:** arrows / `hjkl` (+ `yubn` diagonals) move · `i` pack · `x` examine nearby
 (repeat cycles) · `,` take · `d` drop · `s` speak · `w` write (hold paper/a book)
 · `r` read · `B` break · `c` combine two held things · `p` plant a held sapling ·
-`space` pause · `+`/`-` tick speed · `Ctrl+S` save · `` ` `` debug overlay · `?` help.
+`.` short wait · Space enter duration · `Ctrl+S` save · `` ` `` debug overlay · `?` help.
 Doors/stairs are walked onto. Walking off a local map's edge travels to the
 neighbouring region cell.
 
@@ -32,7 +32,7 @@ neighbouring region cell.
 
 ```
 metamagic.ui.GameUI          Swing + AsciiPanel 80x40. Renders + forwards keys only.
-metamagic.sim                Simulation (clock, ticks, LOD), Actions (ordinary verbs),
+metamagic.sim                Simulation (clock, events, LOD), Turns (timed actions), Actions (effects),
                              Examine (observable descriptions). No UI dependencies.
 metamagic.magic              Interpretation seam: requests, rule-based interpreter,
                              optional LLM interpreter, laws validator, service.
@@ -42,7 +42,7 @@ metamagic.world              World (registry+graphs+clock, serializable), Region
                              (abstract overworld), LocalMap/Terrain, WorldGenerator.
 metamagic.entity(.components) Entity = id + name + components + history. Bags of components.
 metamagic.persistence        FileWorldStore (provisional save format).
-metamagic.core.Time          Clock conventions: 1 tick = 1 in-game minute **[provisional]**, GUI ticks every 5000 ms by default (--tick-ms, pause/speed keys and modal pauses).
+metamagic.core.Time          World.seconds() tracks elapsed seconds. World.now() returns complete minutes for existing dates.
 ```
 
 The simulation never imports the UI; `Main --smoke` drives the whole game
@@ -89,9 +89,23 @@ Seeded, two-phase:
 
 ## Simulation & LOD (§7, §12)
 
-`Simulation.tick()` advances the independent world clock every tick
-regardless of player input. Per-entity work is gated by LOD — the levels are
-behavioral, not labels (see `AUDIT.md` for the earlier, corrected version):
+The UI submits player actions to `Turns`. `Durations` supplies provisional
+seconds, character rates and autonomous intervals. `Actions` is the lower-level
+effect layer. Calling its methods directly bypasses turn timing. Long work
+pauses at checkpoints. The pending callback stays in memory and the UI
+requires completion or interruption before saving. Attack and ritual timing
+can be exercised with callbacks. Neither has a playable action yet.
+
+`Simulation.advance(seconds)` jumps between due events, breaking ties by
+expiry, growth, autonomous actions in entity ID order, weather and region.
+The player effect resolves after events at the same instant. Committed
+attempts can fail and still spend time. Nearby autonomous movement uses
+periodic deadlines on the same clock, with optional individual intervals.
+Inactive maps accrue no movement backlog. Growth uses elapsed minutes.
+Short advances inside a minute use the map index. Crossing a minute scans
+the registry once per advance to find persistent entities. Existing saved
+dates keep their original minute units. `tick()` advances one simulated
+minute for older scenarios. No Swing timer drives the world.
 
 - **ACTIVE** (player's current map): full simulation — expiry, growth
   (**[provisional]** thresholds 150/1500 ticks), autonomous NPCs/animals
@@ -109,7 +123,7 @@ behavioral, not labels (see `AUDIT.md` for the earlier, corrected version):
 
 ## Ordinary actions (§39) — no spell menu
 
-`sim.Actions`: move (with transitions + edge travel), wait, pick up / drop,
+`sim.Actions`: move (with transitions + edge travel), pick up / drop,
 examine, read, write, speak, break (capability-tiered: cannot / damage /
 break, by material resistance vs. held implements — `sim.Breaking`), combine
 (**joining only**, not full crafting: coherent joins — shared material,

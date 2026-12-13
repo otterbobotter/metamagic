@@ -15,7 +15,7 @@ class GameUITest {
     private final Simulation sim = new Simulation(world);
     private final Entity player = sim.player();
     private final PositionComponent pos = player.getComponent(PositionComponent.class);
-    private final GameUI ui = new GameUI(sim, null, GameUI.DEFAULT_TICK_MS);
+    private final GameUI ui = new GameUI(sim, null);
     private final Canvas source = new Canvas();
 
     private void type(String keys) {
@@ -23,35 +23,49 @@ class GameUITest {
                 c == ' ' || c == 27 || c == 10 ? c : 0, (char)c)));
     }
 
-    private void frozen() {
-        long before = world.now();
-        ui.tick();
-        assertEquals(before, world.now());
-    }
-
-    @Test void pausesAreModalAndRespectManualPause() {
+    @Test void navigationAndTypingAreFreeButSubmittingAndReadingSpendTime() {
         Entity paper = EntityFactory.place(world, EntityFactory.paper(world), pos.mapId(), pos.x(), pos.y());
+        type("x\033i\033?\033`\033shello\033");
+        assertEquals(0, world.seconds());
         type(",wDear friend");
-        frozen();
+        assertEquals(2, world.seconds());
         type("\n");
         assertEquals("Dear friend", paper.getComponent(WritingComponent.class).text());
-        ui.tick();
-        assertEquals(1, world.now());
-        type("rhhh");
-        frozen();
+        assertEquals(8, world.seconds());
+        type("r");
+        assertEquals(10, world.seconds());
+        type("hhh\033wignore\033");
         assertEquals(new Pos(29,18), pos.pos());
+        assertEquals(10, world.seconds());
+        type(".h");
+        assertEquals(18, world.seconds());
+    }
+
+    @Test void interruptAndFinishWaitWithInvalidInputAndUnrelatedKeys() {
+        type(" 0m\n -1\n 9999999999999999999h\n 12h\033");
+        assertEquals(0, world.seconds());
+        type(" 2h\n");
+        assertEquals(30, world.seconds());
+        type("hjki.");
+        assertEquals(30, world.seconds());
+        assertEquals(new Pos(29,18), pos.pos());
+        type(" \033");
+        assertEquals(60, world.seconds());
+        type(" 1h\n\n");
+        assertEquals(3660, world.seconds());
+        assertEquals(61, world.now());
+    }
+
+    @Test void interruptedWritingLeavesOriginalTextIntact() {
+        Entity book = EntityFactory.place(world, EntityFactory.book(world, "Old", "Original"), pos.mapId(), pos.x(), pos.y());
+        type(",w" + "a".repeat(90) + "\n");
+        assertEquals(2, sim.turns().remaining());
         type("\033");
-        for (String key : new String[]{"shello", "wignore", "x", "i", "?", "`"}) {
-            type(key);
-            frozen();
-            type("\033");
-            assertFalse(ui.stopped(), key);
-        }
-        type(" r\033");
-        frozen();
-        type(" ");
-        ui.tick();
-        assertEquals(2, world.now());
+        assertEquals(32, world.seconds());
+        assertEquals("Original", book.getComponent(WritingComponent.class).text());
+        type("w" + "b".repeat(90) + "\n\n");
+        assertEquals(64, world.seconds());
+        assertEquals("b".repeat(90), book.getComponent(WritingComponent.class).text());
     }
 
     @Test void chooseBeyondFirstPageWriteReadAndDropOnlySelectedSheet() {
@@ -63,14 +77,16 @@ class GameUITest {
         var held = player.getComponent(ActorComponent.class);
         assertEquals(16, held.heldIds().size());
         type("i" + "j".repeat(15) + "wLast sheet\nr");
-        frozen();
+        long before = world.seconds();
+        type("jj");
+        assertEquals(before, world.seconds());
         type("\033d\033");
         assertEquals(15, held.heldIds().size());
         assertFalse(first.hasComponent(WritingComponent.class));
         assertTrue(held.holds(first.id()));
         assertTrue(world.entitiesAt(pos.mapId(), pos.pos()).stream().anyMatch(e ->
                 e.hasComponent(WritingComponent.class) && e.getComponent(WritingComponent.class).text().equals("Last sheet")));
-        assertFalse(ui.stopped());
+        assertEquals(0, sim.turns().remaining());
     }
 
     @Test void chooseIngredientsRejectDuplicateAndRefreshAfterRemoval() {
@@ -81,11 +97,14 @@ class GameUITest {
         }
         type("i1cc");
         assertTrue(world.entity(a.id()).isPresent());
-        type("jjcx\033");
+        type("jjc\033");
+        assertTrue(world.entity(a.id()).isPresent());
+        assertTrue(world.entity(c.id()).isPresent());
+        type("1cjjc\nx\033");
         assertTrue(world.entity(a.id()).isEmpty());
         assertTrue(world.entity(c.id()).isEmpty());
         assertTrue(player.getComponent(ActorComponent.class).holds(b.id()));
-        assertFalse(ui.stopped());
+        assertEquals(0, sim.turns().remaining());
     }
 
     @Test void adjacentPickupAndUppercaseBreakDoNotMovePlayer() {

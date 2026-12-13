@@ -54,7 +54,14 @@ public final class World implements Serializable {
     public long seed() { return seed; }
     public Region region() { return region; }
     public long now() { return nowTick; }
-    public void advanceTick() { nowTick++; }
+    // Existing saves and foundation dates use whole minutes. Old saves default to :00.
+    private int second;
+    public long seconds() { return nowTick * 60 + second; }
+    public void advanceTo(long seconds) {
+        if (seconds < seconds()) throw new IllegalArgumentException("Cannot rewind time");
+        nowTick = seconds / 60;
+        second = (int) (seconds % 60);
+    }
     public Random rng() { return rng; }
     public EntityId currentPlayerCharacterId() { return currentPlayerCharacterId; }
     public void setCurrentPlayerCharacterId(EntityId id) { this.currentPlayerCharacterId = id; }

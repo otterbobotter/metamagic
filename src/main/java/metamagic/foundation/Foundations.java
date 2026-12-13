@@ -220,7 +220,7 @@ public final class Foundations {
             matter.addTag(Tags.ANIMOUS);
         }
         if (!host.hasComponent(AutonomousComponent.class)) {
-            host.addComponent(new AutonomousComponent(8, "spirit-guided movement"));
+            host.addComponent(new AutonomousComponent(0, "spirit-guided movement"));
         }
         connect(world, spiritId, hostId, ConnectionKind.SPIRIT_HOST, Strength.STRONG, "inhabits");
         connect(world, hostId, spiritId, ConnectionKind.INHABITS, Strength.STRONG, "inhabited by");

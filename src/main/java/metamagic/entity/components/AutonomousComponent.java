@@ -11,15 +11,15 @@ import java.io.Serializable;
  */
 public final class AutonomousComponent implements Component, Serializable {
     private static final long serialVersionUID = 1L;
-    private int actEveryTicks;
+    private int intervalSeconds; // zero uses the configured default for this capability
     private String mode; // descriptive: "wander", "drift to affinity", "grow", ...
 
-    public AutonomousComponent(int actEveryTicks, String mode) {
-        this.actEveryTicks = actEveryTicks;
+    public AutonomousComponent(int intervalSeconds, String mode) {
+        this.intervalSeconds = intervalSeconds;
         this.mode = mode;
     }
-    public int actEveryTicks() { return actEveryTicks; }
-    public void setActEveryTicks(int actEveryTicks) { this.actEveryTicks = actEveryTicks; }
+    public int intervalSeconds() { return intervalSeconds; }
+    public void setIntervalSeconds(int intervalSeconds) { this.intervalSeconds = intervalSeconds; }
     public String mode() { return mode; }
     public void setMode(String mode) { this.mode = mode; }
 }

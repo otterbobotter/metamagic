@@ -68,17 +68,18 @@ public final class EntityFactory {
         Entity e = object(w, "sapling", 0.8, Set.of(Tags.WOOD, Tags.PLANT, Tags.LIVING, Tags.FLAMMABLE), 't', false,
                 "A young tree, recently planted.", 90);
         e.addComponent(new PlantComponent(w.now()));
-        e.addComponent(new AutonomousComponent(200, "grow"));
+        e.addComponent(new AutonomousComponent(0, "grow"));
         return e;
     }
     public static Entity tree(World w, boolean mature) {
         Entity e = object(w, mature ? "tree" : "young tree", mature ? 320 : 25,
                 Set.of(Tags.WOOD, Tags.PLANT, Tags.LIVING, Tags.FLAMMABLE, Tags.TREE),
                 'T', true, mature ? "A mature tree." : "A young tree.", 200);
-        PlantComponent plant = new PlantComponent(w.now() - 1000);
+        PlantComponent plant = new PlantComponent(w.now() - (mature ? 1501 : 1000));
+        plant.grownThrough(w.now());
         plant.setGrowthStage(mature ? 2 : 1);
         e.addComponent(plant);
-        e.addComponent(new AutonomousComponent(500, "grow"));
+        e.addComponent(new AutonomousComponent(0, "grow"));
         return e;
     }
     public static Entity bed(World w) {
@@ -95,7 +96,7 @@ public final class EntityFactory {
         e.addComponent(new ItemComponent(playerCharacter ? '@' : 'h', true, playerCharacter ? "You." : name + "."));
         e.addComponent(new LongevityComponent(Time.yearsFromNow(w.now(), 45 + w.rng().nextInt(40))));
         e.addComponent(new ActorComponent(playerCharacter, false));
-        if (!playerCharacter) e.addComponent(new AutonomousComponent(3, "wander"));
+        if (!playerCharacter) e.addComponent(new AutonomousComponent(0, "wander"));
         return e;
     }
     public static Entity animal(World w, String species, char glyph) {
@@ -104,7 +105,7 @@ public final class EntityFactory {
         e.addComponent(new ItemComponent(glyph, true, "A " + species + "."));
         e.addComponent(new LongevityComponent(Time.yearsFromNow(w.now(), 8 + w.rng().nextInt(12))));
         e.addComponent(new ActorComponent(false, true));
-        e.addComponent(new AutonomousComponent(6, "wander"));
+        e.addComponent(new AutonomousComponent(0, "wander"));
         return e;
     }
     public static Entity spirit(World w, SpiritAffinity affinity, String name, String nature) {
@@ -112,7 +113,7 @@ public final class EntityFactory {
         e.addComponent(new MatterComponent(0.0, Set.of(Tags.SPIRIT)));
         e.addComponent(new ItemComponent(affinity.glyph(), false, nature));
         e.addComponent(new SpiritComponent(affinity, nature));
-        e.addComponent(new AutonomousComponent(4, "drift to affinity"));
+        e.addComponent(new AutonomousComponent(0, "drift to affinity"));
         // Spirits are not tied to a golf-ball-like expiry by default; give a very long one so
         // Longevity machinery stays uniform without meaningfully constraining them.
         e.addComponent(new LongevityComponent(Time.yearsFromNow(w.now(), 5000)));

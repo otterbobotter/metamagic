@@ -122,13 +122,6 @@ public final class Actions {
         }
     }
 
-    public static Result wait(World world, EntityId actorId) {
-        world.require(actorId).markPlayerTouched();
-        return Result.ok("You wait.");
-    }
-
-    // ---------------------------------------------------------------- holding
-
     public static Result pickUp(World world, EntityId actorId, EntityId targetId) {
         Entity actor = world.require(actorId);
         Entity target = world.require(targetId);

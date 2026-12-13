@@ -125,19 +125,22 @@ Graphical sophistication is not a priority.
 
 ## 7. Time Model
 
-Status: Provisional.
+**Creator decision, superseding real-time simulation.** The world advances
+in turns measured by elapsed simulated time. Six seconds is a useful
+reference for a short action. It imposes no fixed round, action slots or
+movement allowance. Movement, attacks, speech, writing, crafting, rituals
+and other actions each take an appropriate duration. Exact durations are
+provisional, configurable and may vary with individual capabilities.
 
-The preferred approach is real-time simulation with discrete world ticks.
+Players, people, animals and spirits share the same timeline. Short actions
+accumulate. Other participants can act during a longer action. Environmental
+processes, aging, Longevity and all levels of simulation use elapsed world
+time. Skip empty intervals and calculate deferred changes from timestamps.
 
-The world maintains an independent clock.
-
-Movement remains tile-based, but player movement does not directly determine the passage of time.
-
-Objects age, NPCs act, and environmental conditions change according to world time.
-
-Avoid gameplay that primarily consists of waiting for automated processes to finish.
-
-The tick rate, action durations, and relationship between real-world time and in-game time remain undecided.
+Thinking, typing and navigating menus cost no time. Deliberate waiting and
+interrupting long actions are required. The current experiment keeps time
+already spent and applies effects on completion. Ritual costs and other
+magical consequences of interruption remain open design questions.
 
 ## 8. World Model
 
@@ -1106,9 +1109,8 @@ playtesting and discussion.
   an initial `licence.md` draft to match this document and convention. Content unchanged.
 - **Packages:** `metamagic.{core,entity(.components),foundation,world,magic,sim,ui,persistence}`
   (§46). Simulation is independent of rendering and runs fully headless.
-- **Clock [provisional]:** 1 tick = 1 in-game minute; GUI ticks every 600 ms
-  real time, with pause (`space`) and speed (`+`/`-`). Tick rate/action
-  durations remain undecided in §7.
+- **Clock (revised after Pass A):** elapsed simulated seconds per action (§7).
+  Persisted dates retain whole-minute precision, with seconds carried on the world.
 - **Foundation representations (§13):** Matter = mass + tags; Longevity =
   absolute expiry tick (expiry transforms an entity into a history-bearing
   remnant, never deletes it); Information = per-observer `KnowledgeEntry`
