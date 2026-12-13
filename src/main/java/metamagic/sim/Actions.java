@@ -35,6 +35,7 @@ public final class Actions {
 
     public static Result move(World world, Simulation sim, EntityId actorId, int dx, int dy) {
         Entity actor = world.require(actorId);
+        if (!actor.hasComponent(ActorComponent.class)) return Result.fail("You cannot move.");
         PositionComponent pos = actor.getComponent(PositionComponent.class);
         if (pos == null) return Result.fail("You are not anywhere in particular.");
         LocalMap map = world.requireMap(pos.mapId());
@@ -129,14 +130,24 @@ public final class Actions {
         if (ac == null) return Result.fail(target.name() + " cannot be held by " + actor.name() + ".");
         PositionComponent tp = target.getComponent(PositionComponent.class);
         PositionComponent ap = actor.getComponent(PositionComponent.class);
-        if (tp == null) return Result.fail("You are already holding " + target.name() + ".");
-        if (ap != null && !tp.mapId().equals(ap.mapId())) return Result.fail(target.name() + " is not here.");
-        if (ap != null && Math.max(Math.abs(tp.x() - ap.x()), Math.abs(tp.y() - ap.y())) > 1)
+        if (target.hasComponent(ActorComponent.class) || target.hasComponent(TransitionComponent.class)
+                || ap == null || tp == null) return Result.fail("You cannot pick that up.");
+        if (target.hasComponent(PlantComponent.class) && target.getComponent(PlantComponent.class).growthStage() > 0)
+            return Result.fail("The tree is firmly rooted.");
+        // Provisional single-object lift check, not a pack or equipment limit.
+        var body = actor.getComponent(MatterComponent.class);
+        var object = target.getComponent(MatterComponent.class);
+        if (body != null && object != null && object.massKg() > body.massKg())
+            return Result.fail("It is too heavy to lift.");
+        if (!tp.mapId().equals(ap.mapId())) return Result.fail(target.name() + " is not here.");
+        if (Math.max(Math.abs(tp.x() - ap.x()), Math.abs(tp.y() - ap.y())) > 1)
             return Result.fail(target.name() + " is out of reach.");
         if (target.hasComponent(SpiritComponent.class) && target.getComponent(SpiritComponent.class).boundHostId() == null)
             return Result.fail("Your fingers pass through " + target.name() + ". Spirits are not held that way.");
         world.clearPosition(target);
         ac.hold(targetId);
+        if (Foundations.usable(world, target))
+            Foundations.claimSovereignty(world, actorId, targetId, SovereigntySource.POSSESSION, Strength.MODERATE);
         Foundations.connect(world, actorId, targetId, ConnectionKind.HELD_BY, Strength.MODERATE, "held");
         target.addHistory(world.now(), actorId, "was picked up by " + actor.name());
         target.markPlayerTouched();
@@ -152,10 +163,7 @@ public final class Actions {
         PositionComponent ap = actor.getComponent(PositionComponent.class);
         if (ac == null || !ac.holds(targetId)) return Result.fail("You are not holding " + target.name() + ".");
         if (ap == null) return Result.fail("There is nowhere to set it down.");
-        ac.release(targetId);
-        world.connectionsInvolving(targetId).stream()
-                .filter(c -> c.kind() == ConnectionKind.HELD_BY && c.fromId().equals(actorId))
-                .toList().forEach(world::removeConnection);
+        Foundations.endPossession(world, actor, target);
         world.placeEntity(target, ap.mapId(), ap.x(), ap.y());
         target.addHistory(world.now(), actorId, "was set down by " + actor.name());
         return Result.ok("You drop the " + target.name() + ".");
@@ -165,13 +173,15 @@ public final class Actions {
 
     public static Result examine(World world, EntityId actorId, EntityId targetId) {
         Entity target = world.require(targetId);
+        var actor = world.require(actorId);
+        var here = actor.getComponent(PositionComponent.class);
+        var there = world.location(target);
+        if (!actor.hasComponent(ActorComponent.class) || here == null || there == null || !here.mapId().equals(there.mapId())
+                || Math.max(Math.abs(here.x() - there.x()), Math.abs(here.y() - there.y())) > 2)
+            return Result.fail("You cannot see that from here.");
         String description = Examine.describe(world, actorId, targetId);
-        boolean alreadyObserved = world.knowledgeAbout(actorId, targetId).stream()
-                .anyMatch(k -> k.kind() == KnowledgeKind.OBSERVED);
-        if (!alreadyObserved) {
-            world.addKnowledge(new KnowledgeEntry(actorId, targetId, KnowledgeKind.OBSERVED,
-                    "saw the " + target.name() + " closely", world.now()));
-        }
+        String observation = description.replace(" You are holding it.", "").replace(" It is yours.", "");
+        world.addKnowledge(new KnowledgeEntry(actorId, targetId, KnowledgeKind.OBSERVED, observation, world.now()));
         if (actorId.equals(world.currentPlayerCharacterId())) target.markPlayerTouched();
         return Result.ok(description);
     }
@@ -179,14 +189,14 @@ public final class Actions {
     public static Result read(World world, EntityId actorId, EntityId targetId) {
         Entity target = world.require(targetId);
         WritingComponent writing = target.getComponent(WritingComponent.class);
-        if (writing == null) return Result.fail("There is nothing written on " + target.name() + ".");
+        if (!Foundations.usable(world, target) || writing == null) return Result.fail("There is nothing written on " + target.name() + ".");
         ActorComponent ac = world.require(actorId).getComponent(ActorComponent.class);
         PositionComponent tp = target.getComponent(PositionComponent.class);
         PositionComponent ap = world.require(actorId).getComponent(PositionComponent.class);
         boolean held = ac != null && ac.holds(targetId);
         boolean near = tp != null && ap != null && tp.mapId().equals(ap.mapId())
                 && Math.max(Math.abs(tp.x() - ap.x()), Math.abs(tp.y() - ap.y())) <= 1;
-        if (!held && !near) return Result.fail("You must hold or stand beside " + target.name() + " to read it.");
+        if (ac == null || (!held && !near)) return Result.fail("You must hold or stand beside " + target.name() + " to read it.");
         world.addKnowledge(new KnowledgeEntry(actorId, targetId, KnowledgeKind.READ,
                 "read: " + writing.text(), world.now()));
         return Result.ok("\"" + writing.text() + "\"");
@@ -214,13 +224,17 @@ public final class Actions {
 
         Set<String> effectiveContext = new LinkedHashSet<>(contextTags);
         boolean structural = assessment.outcome() == Breaking.Outcome.BREAK;
+        effectiveContext.remove("structurally-broken");
         if (structural) effectiveContext.add("structurally-broken");
 
+        boolean inhabited = target.getComponent(MatterComponent.class).hasTag(Tags.SPIRIT_INHABITED);
         String phys = actor.name() + (structural ? " broke the " : " struck the ") + target.name();
         InterpretationRequest req = sim.interpretations().buildRequest(actorId, ActionKind.BREAK,
                 spokenWords, List.of(targetId), effectiveContext, phys);
         InterpretationService.Outcome outcome = sim.interpretations().evaluateAndApply(req);
 
+        if (!Foundations.usable(world, world.entity(targetId).orElse(null)))
+            return Result.fail("The object is gone.");
         if (structural) {
             Foundations.breakObject(world, actorId, targetId, effectiveContext);
             world.addKnowledge(new KnowledgeEntry(actorId, targetId, KnowledgeKind.FIRSTHAND,
@@ -235,6 +249,7 @@ public final class Actions {
         // watching spirits stays in the interpretation record / debug log (§43).
         List<String> messages = new ArrayList<>(outcome.playerMessages());
         if (structural) {
+            if (inhabited) messages.add("Something slips free.");
             messages.add("You break the " + target.name() + ". " + Breaking.breakDescription(target));
         } else {
             messages.add(assessment.message());
@@ -244,6 +259,7 @@ public final class Actions {
 
     public static Result speak(World world, Simulation sim, EntityId actorId, String text) {
         Entity actor = world.require(actorId);
+        if (!actor.hasComponent(ActorComponent.class)) return Result.fail("You cannot speak.");
         String phys = actor.name() + " spoke aloud: \"" + text + "\"";
         InterpretationRequest req = sim.interpretations().buildRequest(actorId, ActionKind.SPEAK,
                 text, List.of(), Set.of(), phys);
@@ -282,14 +298,15 @@ public final class Actions {
 
     public static boolean writable(Entity item) {
         var matter = item.getComponent(MatterComponent.class);
-        return item.hasComponent(WritingComponent.class) || matter != null && matter.hasTag(Tags.PAPER);
+        return matter != null && !matter.hasTag(Tags.BROKEN) && !matter.hasTag(Tags.EXPIRED)
+                && (item.hasComponent(WritingComponent.class) || matter.hasTag(Tags.PAPER));
     }
 
     public static Result write(World world, Simulation sim, EntityId actorId, EntityId target, String text) {
         Entity actor = world.require(actorId);
         ActorComponent ac = actor.getComponent(ActorComponent.class);
         Entity surface = world.entity(target).orElse(null);
-        if (ac == null || surface == null || !ac.holds(target) || !writable(surface))
+        if (ac == null || !Foundations.usable(world, surface) || !ac.holds(target) || !writable(surface))
             return Result.fail("You need to hold something you can write on.");
         WritingComponent writing = surface.getComponent(WritingComponent.class);
         if (writing == null) {
@@ -330,6 +347,8 @@ public final class Actions {
         Entity b = world.require(bId);
         ActorComponent ac = actor.getComponent(ActorComponent.class);
         if (ac == null || !ac.holds(aId) || !ac.holds(bId)) return Result.fail("You must hold both things to combine them.");
+        if (!Foundations.usable(world, a) || !Foundations.usable(world, b))
+            return Result.fail("The pieces no longer hold together.");
         MatterComponent ma = a.getComponent(MatterComponent.class);
         MatterComponent mb = b.getComponent(MatterComponent.class);
         if (ma == null || mb == null) return Result.fail("One of those has no substance to work with.");
@@ -361,7 +380,6 @@ public final class Actions {
 
         Entity result = world.createEntity(resultName);
         result.addComponent(new MatterComponent(mass, tags));
-        a.getComponent(ItemComponent.class);
         char glyph = a.hasComponent(ItemComponent.class) ? a.getComponent(ItemComponent.class).glyph() : '?';
         result.addComponent(new ItemComponent(glyph, false,
                 "Made by combining " + a.name() + " and " + b.name() + "."));
@@ -370,14 +388,18 @@ public final class Actions {
         result.addHistory(world.now(), actorId,
                 "crafted by " + actor.name() + " from " + a.name() + " (" + aId + ") and " + b.name() + " (" + bId + ")");
 
-        ac.release(aId); ac.release(bId);
+        result.markPlayerTouched();
+        Foundations.claimSovereignty(world, actorId, result.id(), SovereigntySource.CREATION, Strength.STRONG);
+        Foundations.claimSovereignty(world, actorId, result.id(), SovereigntySource.POSSESSION, Strength.MODERATE);
+        for (Entity part : List.of(a,b)) {
+            part.addHistory(world.now(), actorId, "incorporated into " + result.name() + " " + result.id());
+            world.removeEntity(part.id());
+        }
         ac.hold(result.id());
         Foundations.connect(world, actorId, result.id(), ConnectionKind.HELD_BY, Strength.MODERATE, "held");
         world.addKnowledge(new KnowledgeEntry(actorId, result.id(), KnowledgeKind.FIRSTHAND,
                 "made it from " + a.name() + " and " + b.name(), world.now()));
         world.debug("COMBINE " + aId + " + " + bId + " -> " + result.id() + " (" + resultName + ")");
-        world.removeEntity(aId);
-        world.removeEntity(bId);
         return Result.ok("You combine them into: " + resultName + ".");
     }
 

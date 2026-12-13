@@ -131,7 +131,8 @@ class TurnTest {
         assertEquals(2, seen.getComponent(PlantComponent.class).growthStage());
         assertEquals(0, unseen.getComponent(PlantComponent.class).growthStage());
         assertTrue(shortLived.getComponent(MatterComponent.class).hasTag(Tags.EXPIRED));
-        assertEquals(0, shortLived.getComponent(PlantComponent.class).growthStage());
+        assertFalse(shortLived.hasComponent(PlantComponent.class));
+        assertTrue(shortLived.history().stream().noneMatch(h -> h.text().contains("grew")));
         world.moveEntity(player, map, 0, 18);
         assertTrue(sim.turns().move(-1,0).success());
         assertEquals(2, unseen.getComponent(PlantComponent.class).growthStage());

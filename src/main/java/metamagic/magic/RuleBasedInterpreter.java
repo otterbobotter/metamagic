@@ -83,14 +83,14 @@ public final class RuleBasedInterpreter implements Interpreter {
         Interpretation.Builder b = new Interpretation.Builder();
         EntityId targetId = req.involvedIds().isEmpty() ? null : req.involvedIds().get(0);
         String meaning;
-        boolean liberation = false;
+
         if (targetId != null) {
             Entity target = world.entity(targetId).orElse(null);
             MatterComponent matter = target == null ? null : target.getComponent(MatterComponent.class);
             boolean inhabited = matter != null && matter.hasTag(Tags.SPIRIT_INHABITED);
             String text = req.verbatimText().toLowerCase(Locale.ROOT);
             // Liberation requires the vessel to actually be broken apart, not merely damaged.
-            if (req.contextTags().contains("structurally-broken") && (inhabited || req.contextTags().contains("liberation"))) { meaning = "liberation"; liberation = true; }
+            if (req.contextTags().contains("structurally-broken") && (inhabited || req.contextTags().contains("liberation"))) { meaning = "liberation"; }
             else if (req.contextTags().contains("surrender") || containsAny(text, "surrender", "yield", "I give up", "mercy")) meaning = "surrender";
             else if (req.contextTags().contains("sacrifice") || req.contextTags().contains("offering")) meaning = "sacrifice";
             else meaning = "destruction";
@@ -109,13 +109,8 @@ public final class RuleBasedInterpreter implements Interpreter {
             };
             b.resonate(spiritId, sc.affinity(), d, "perceives " + meaning);
         }
-        // Add a resonance-based note for the bound spirit itself if breaking its vessel frees it.
-        if (liberation && targetId != null) {
-            b.propose(FoundationProposal.of(FoundationProposal.Kind.RELEASE_SPIRIT, req.actorId(), targetId, "vessel broken: spirit freed (provisional)"));
-            b.summary("The breaking reads as liberation; the inhabiting spirit slips free.");
-        } else {
-            b.summary("The breaking is witnessed and remembered, perceived as " + meaning + ".");
-        }
+        // Host destruction releases occupants even when no interpreter recognizes the event.
+        b.summary("The act was perceived as " + meaning + ".");
         return b.build();
     }
 

@@ -122,11 +122,13 @@ public final class InterpretationValidator {
                 if (spirit == null || host == null) return "spirit or host does not exist";
                 SpiritComponent sc = spirit.getComponent(SpiritComponent.class);
                 if (sc == null) return "target is not a spirit";
+                if (!Foundations.canHost(world, host) || !Foundations.usable(world, spirit)) return "invalid host or spirit";
                 if (sc.isBound()) return "contradiction: spirit already inhabits " + sc.boundHostId() + " (§22)";
                 if (!observerPresent && !req.presentSpiritIds().contains(p.targetId())) return "no observer spirit present (§22)";
                 return null;
             }
             case RELEASE_SPIRIT -> {
+                if (req.kind() == ActionKind.BREAK) return "structural failure handles release";
                 if (p.targetId() == null || world.entity(p.targetId()).isEmpty()) return "host does not exist";
                 return null;
             }

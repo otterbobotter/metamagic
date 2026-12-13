@@ -43,6 +43,14 @@ public final class Foundations {
 
     public static SovereigntyClaim claimSovereignty(World world, EntityId holder, EntityId target,
                                                     SovereigntySource source, Strength strength) {
+        if (!usable(world, world.require(holder)) || !usable(world, world.require(target)))
+            throw new IllegalArgumentException("The former identity is gone");
+        for (var prior : world.claimsOver(target)) {
+            if (prior.holderId().equals(holder) && prior.source() == source) {
+                if (strength.ordinal() > prior.strength().ordinal()) prior.setStrength(strength);
+                return prior;
+            }
+        }
         SovereigntyClaim claim = new SovereigntyClaim(holder, target, source, strength, world.now());
         world.addSovereignty(claim);
         return claim;
@@ -50,6 +58,7 @@ public final class Foundations {
 
     /** Is there any circumstantial basis for this holder's authority over the target? (§19 sources). */
     public static boolean hasBasisForSovereignty(World world, EntityId holder, EntityId target) {
+        if (!usable(world, world.entity(target).orElse(null)) || !usable(world, world.entity(holder).orElse(null))) return false;
         if (world.claimsBy(holder).stream().anyMatch(c -> c.targetId().equals(target))) return true;
         boolean connected = world.connectionsInvolving(holder).stream().anyMatch(c -> c.involves(target));
         if (connected) return true;
@@ -71,6 +80,7 @@ public final class Foundations {
      * when ownership changes. Institutional claims (e.g. a ruler's) are likewise untouched.
      */
     public static void transferOwnership(World world, EntityId itemId, EntityId fromId, EntityId toId) {
+        if (!usable(world, world.require(itemId)) || !usable(world, world.require(toId))) return;
         for (SovereigntyClaim claim : List.copyOf(world.claimsOver(itemId))) {
             if (claim.holderId().equals(fromId) && claim.source() == SovereigntySource.DIRECT_OWNERSHIP) {
                 world.removeSovereignty(claim);
@@ -86,15 +96,17 @@ public final class Foundations {
 
     public static Familiarity familiarityOf(World world, EntityId observer, EntityId subject) {
         List<KnowledgeEntry> entries = world.knowledgeAbout(observer, subject);
-        boolean anyFirsthand = entries.stream().anyMatch(KnowledgeEntry::isFirsthand);
-        boolean longKnown = entries.stream().anyMatch(k -> world.now() - k.acquiredTick() > Time.TICKS_PER_YEAR);
+        // Provisional: time must belong to relevant direct experience, not a dated rumour.
+        var experiences = entries.stream().filter(k -> k.isFirsthand() && k.kind() != KnowledgeKind.OBSERVED).toList();
+        boolean longKnown = experiences.stream().anyMatch(k -> world.now() - k.acquiredTick() > Time.TICKS_PER_YEAR);
         boolean directClaim = world.claimsBy(observer).stream()
                 .anyMatch(c -> c.targetId().equals(subject) && c.isDirect());
-        boolean connected = world.connectionsInvolving(observer).stream().anyMatch(c -> c.involves(subject));
-        // INTIMATE requires sustained firsthand acquaintance over time (§16: possessed for centuries,
-        // knows its exact weight and history). A single pickup is FAMILIAR at most.
-        if (anyFirsthand && longKnown && (directClaim || connected)) return Familiarity.INTIMATE;
-        if (anyFirsthand) return Familiarity.FAMILIAR;
+        var links = world.connectionsInvolving(observer).stream().filter(c -> c.involves(subject)).toList();
+        boolean connected = !links.isEmpty();
+        boolean sustained = links.stream().anyMatch(c -> c.kind() == ConnectionKind.FAMILIARITY
+                || (c.kind() == ConnectionKind.HELD_BY && world.now() - c.createdTick() > Time.TICKS_PER_YEAR));
+        if (longKnown && sustained) return Familiarity.INTIMATE;
+        if (!experiences.isEmpty()) return Familiarity.FAMILIAR;
         if (!entries.isEmpty() || directClaim || connected) return Familiarity.PASSING;
         return Familiarity.NONE;
     }
@@ -104,7 +116,7 @@ public final class Foundations {
     /**
      * Sacrifice a fraction of remaining Longevity (the §18 golf-ball pattern):
      * expiry moves proportionally closer and the circumstances toward expiration
-     * accelerate accordingly — modeled as history + wear, never as instant deletion.
+     * accelerate accordingly — recorded in history. Exhaustion triggers normal expiry.
      * Returns ticks sacrificed (0 if the entity has no Longevity or has expired).
      */
     public static long sacrificeLongevity(World world, EntityId entityId, double fraction, String reason) {
@@ -117,8 +129,7 @@ public final class Foundations {
         if (sacrificed <= 0) return 0;
         lv.setExpiryTick(lv.expiryTick() - sacrificed);
         e.addHistory(world.now(), null, "sacrificed " + Time.describeDurationTicks(sacrificed) + " of longevity (" + reason + ")");
-        MatterComponent matter = e.getComponent(MatterComponent.class);
-        if (matter != null && fraction >= 0.25) matter.addTag(Tags.BROKEN); // visible accelerated wear, provisional manifestation
+        if (lv.expiredAt(world.now())) expireIfDue(world, entityId);
         return sacrificed;
     }
 
@@ -134,63 +145,110 @@ public final class Foundations {
         MatterComponent matter = e.getComponent(MatterComponent.class);
         if (lv == null || !lv.expiredAt(world.now())) return false;
         if (matter != null && matter.hasTag(Tags.EXPIRED)) return false;
-        if (matter != null) {
-            matter.removeTag(Tags.LIVING);
-            matter.removeTag(Tags.PLANT);
-            matter.removeTag(Tags.TREE);
-            matter.addTag(Tags.EXPIRED);
-            matter.addTag(Tags.REMNANT);
-        }
-        e.removeComponent(ActorComponent.class);
-        e.addHistory(world.now(), null, "ceased to be what it was; only a remnant remains");
+        if (matter == null) matter = e.addComponent(new MatterComponent(0, Set.of()));
+        matter.addTag(Tags.EXPIRED);
+        matter.addTag(Tags.REMNANT);
+        retire(world, e, null);
+        e.addHistory(lv.expiryTick(), null, "ceased to be what it was; only a remnant remains");
         weakenConnectionsOf(world, entityId);
         world.debug(e.name() + " " + entityId + " expired as itself (Longevity reached)");
         return true;
     }
 
-    // ---- Breaking / destruction (§20 example, §22) ----
+    public static boolean usable(World world, Entity e) {
+        if (e == null) return false;
+        var matter = e.getComponent(MatterComponent.class);
+        var life = e.getComponent(LongevityComponent.class);
+        return (matter == null || (!matter.hasTag(Tags.BROKEN) && !matter.hasTag(Tags.EXPIRED)))
+                && (life == null || !life.expiredAt(world.now()));
+    }
 
-    /**
-     * Break an object in a described context. Physical consequence is definite;
-     * the <em>meaning</em> (surrender/sacrifice/destruction/liberation) is an
-     * Interpretation matter handled by the magic layer — contexts are recorded
-     * here as history tags for the interpreter.
-     */
+    /** Keep materials, mass, identity and history. Stop all former functions. */
+    public static void retire(World world, Entity e, EntityId actor) {
+        detachOccupants(world, e, actor);
+        var m = e.getComponent(MatterComponent.class);
+        boolean expired = m.hasTag(Tags.EXPIRED);
+        for (String tag : List.of(Tags.DAMAGED, Tags.SHARP, Tags.TOOL, Tags.WEAPON, Tags.BLADE,
+                Tags.WRITTEN, Tags.BOOK, Tags.CONTAINER, Tags.WATER_FILLED, Tags.PLANT, Tags.TREE,
+                Tags.LIVING, Tags.SPIRIT, Tags.SPIRIT_INHABITED, Tags.ANIMOUS, Tags.BREAKABLE,
+                Tags.CHAIR, Tags.FURNITURE, Tags.TABLE, Tags.FOOD)) m.removeTag(tag);
+        e.removeComponent(ActorComponent.class);
+        e.removeComponent(PlantComponent.class);
+        e.removeComponent(AutonomousComponent.class);
+        e.removeComponent(SpiritComponent.class);
+        e.removeComponent(WritingComponent.class);
+        if (e.hasComponent(ItemComponent.class)) {
+            e.addComponent(new ItemComponent(expired ? '%' : '*', false, ""));
+        }
+        world.claimsOver(e.id()).forEach(world::removeSovereignty);
+        world.claimsBy(e.id()).forEach(world::removeSovereignty);
+    }
+
+    /** Unwind physical dependencies before losing the host or its position. */
+    public static void detachOccupants(World world, Entity e, EntityId actor) {
+        var pos = world.location(e);
+        var ac = e.getComponent(ActorComponent.class);
+        if (ac != null && pos != null) {
+            for (EntityId id : ac.heldIds()) {
+                Entity held = world.require(id);
+                endPossession(world, e, held);
+                world.placeEntity(held, pos.mapId(), pos.x(), pos.y());
+                held.addHistory(world.now(), e.id(), "fell to the ground");
+            }
+        }
+        var sc = e.getComponent(SpiritComponent.class);
+        if (sc != null && sc.isBound()) {
+            var host = world.require(sc.boundHostId());
+            var here = world.location(host);
+            unlink(world, e, host);
+            if (here != null) world.placeEntity(e, here.mapId(), here.x(), here.y());
+        }
+        releaseOccupants(world, actor, e);
+    }
+
+    public static void endPossession(World world, Entity holder, Entity held) {
+        holder.getComponent(ActorComponent.class).release(held.id());
+        world.connectionsInvolving(held.id()).stream()
+                .filter(c -> c.kind() == ConnectionKind.HELD_BY && c.fromId().equals(holder.id()))
+                .forEach(world::removeConnection);
+        world.claimsOver(held.id()).stream()
+                .filter(c -> c.source() == SovereigntySource.POSSESSION && c.holderId().equals(holder.id()))
+                .forEach(world::removeSovereignty);
+    }
+
+    public static boolean releaseOccupants(World world, EntityId actor, Entity host) {
+        var pos = world.location(host);
+        if (pos == null) return false;
+        boolean released = false;
+        for (Connection c : world.connectionsInvolving(host.id())) {
+            if (c.kind() != ConnectionKind.INHABITS || !c.fromId().equals(host.id())) continue;
+            var spirit = world.require(c.toId()).getComponent(SpiritComponent.class);
+            if (spirit == null || !host.id().equals(spirit.boundHostId())) continue;
+            releaseSpirit(world, actor, c.toId(), pos.mapId(), pos.x(), pos.y());
+            released = true;
+        }
+        return released;
+    }
+
     public static void breakObject(World world, EntityId actorId, EntityId targetId, Set<String> contextTags) {
         Entity target = world.require(targetId);
+        if (!usable(world, target) || target.hasComponent(ActorComponent.class)
+                || target.hasComponent(SpiritComponent.class) || target.hasComponent(TransitionComponent.class)) return;
         MatterComponent matter = target.getComponent(MatterComponent.class);
-        if (matter != null) {
-            matter.addTag(Tags.BROKEN);
-            matter.removeTag(Tags.DAMAGED);
-            matter.removeTag(Tags.SHARP);
-            matter.addMassKg(-matter.massKg() * 0.02); // splinters/dust lost, provisional
-        }
-        ItemComponent item = target.getComponent(ItemComponent.class);
+        if (matter == null) return;
+        matter.addTag(Tags.BROKEN);
+        retire(world, target, actorId);
         target.addHistory(world.now(), actorId,
                 "was broken" + (actorId != null ? " by " + world.require(actorId).name() : ""), contextTags);
         weakenConnectionsOf(world, targetId);
-        for (SovereigntyClaim claim : world.claimsOver(targetId)) {
-            if (claim.source() == SovereigntySource.DIRECT_OWNERSHIP) claim.setStrength(claim.strength().weakened());
-        }
-        if (item != null && matter != null && matter.hasTag(Tags.WEAPON)) {
-            target.setName("broken " + target.name().replaceFirst("(?i)^broken\\s+", ""));
-        }
     }
 
-    /**
-     * Attempted breaking that fell short (§39): the object is damaged but remains itself —
-     * a visible DAMAGED tag, slight mass loss, history. Connections are not weakened;
-     * that happens when a thing actually breaks (§22).
-     */
     public static void damageObject(World world, EntityId actorId, EntityId targetId) {
         Entity target = world.require(targetId);
-        MatterComponent matter = target.getComponent(MatterComponent.class);
-        if (matter != null) {
-            matter.addTag(Tags.DAMAGED);
-            matter.addMassKg(-matter.massKg() * 0.02);
-        }
-        target.addHistory(world.now(), actorId,
-                "was damaged in an attempted breaking but held together");
+        var matter = target.getComponent(MatterComponent.class);
+        if (!usable(world, target) || matter == null || matter.hasTag(Tags.DAMAGED)) return;
+        matter.addTag(Tags.DAMAGED);
+        target.addHistory(world.now(), actorId, "was damaged in an attempted breaking but held together");
     }
 
     public static void weakenConnectionsOf(World world, EntityId entityId) {
@@ -212,7 +270,11 @@ public final class Foundations {
         SpiritComponent sc = spirit.getComponent(SpiritComponent.class);
         if (sc == null) throw new IllegalArgumentException(spiritId + " is not a spirit");
         if (sc.isBound()) throw new IllegalStateException("spirit already bound to " + sc.boundHostId());
+        if (!canHost(world, host) || !usable(world, spirit))
+            throw new IllegalArgumentException("A binding needs an intact, located object and a living spirit");
         sc.setBoundHostId(hostId);
+        spirit.markPlayerTouched();
+        host.markPlayerTouched();
         world.clearPosition(spirit);
         MatterComponent matter = host.getComponent(MatterComponent.class);
         if (matter != null) {
@@ -235,18 +297,30 @@ public final class Foundations {
         if (sc == null || !sc.isBound()) return;
         EntityId hostId = sc.boundHostId();
         Entity host = world.require(hostId);
-        MatterComponent matter = host.getComponent(MatterComponent.class);
-        if (matter != null) { matter.removeTag(Tags.SPIRIT_INHABITED); matter.removeTag(Tags.ANIMOUS); }
-        sc.setBoundHostId(null);
+        unlink(world, spirit, host);
         world.placeEntity(spirit, mapId, x, y);
-        world.connections().stream()
-                .filter(c -> c.kind() == ConnectionKind.SPIRIT_HOST && c.fromId().equals(spiritId))
-                .toList().forEach(world::removeConnection);
-        world.connections().stream()
-                .filter(c -> c.kind() == ConnectionKind.INHABITS && c.fromId().equals(hostId))
-                .toList().forEach(world::removeConnection);
         spirit.addHistory(world.now(), actorId, "was released from " + host.name());
-        host.addHistory(world.now(), actorId, "became quiet and ordinary again");
+
         world.debug("RELEASE spirit " + spiritId + " from host " + hostId);
+    }
+
+    public static boolean canHost(World world, Entity host) {
+        return usable(world, host) && host.hasComponent(MatterComponent.class) && world.location(host) != null
+                && !host.hasComponent(ActorComponent.class) && !host.hasComponent(SpiritComponent.class)
+                && !host.hasComponent(TransitionComponent.class);
+    }
+
+    private static void unlink(World world, Entity spirit, Entity host) {
+        spirit.getComponent(SpiritComponent.class).setBoundHostId(null);
+        world.connectionsInvolving(spirit.id()).stream()
+                .filter(c -> c.involves(host.id()) && (c.kind() == ConnectionKind.SPIRIT_HOST || c.kind() == ConnectionKind.INHABITS))
+                .forEach(world::removeConnection);
+        host.addHistory(world.now(), null, spirit.name() + " ceased to inhabit it");
+        if (world.connectionsInvolving(host.id()).stream().anyMatch(c -> c.kind() == ConnectionKind.INHABITS)) return;
+        var matter = host.getComponent(MatterComponent.class);
+        matter.removeTag(Tags.SPIRIT_INHABITED);
+        matter.removeTag(Tags.ANIMOUS);
+        var auto = host.getComponent(AutonomousComponent.class);
+        if (auto != null && "spirit-guided movement".equals(auto.mode())) host.removeComponent(AutonomousComponent.class);
     }
 }

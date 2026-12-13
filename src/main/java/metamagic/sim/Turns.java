@@ -6,6 +6,7 @@ import metamagic.entity.components.*;
 import metamagic.sim.Actions.Result;
 import metamagic.sim.Durations.Kind;
 import metamagic.world.World;
+import metamagic.foundation.Foundations;
 
 import java.util.Set;
 import java.util.function.Supplier;
@@ -72,10 +73,7 @@ public final class Turns {
     }
 
     private boolean available(EntityId id) {
-        Entity e = world.entity(id).orElse(null);
-        if (e == null) return false;
-        var life = e.getComponent(LongevityComponent.class);
-        return life == null || !life.expiredAt(world.now());
+        return Foundations.usable(world, world.entity(id).orElse(null));
     }
 
     public Result join(EntityId a, EntityId b) {
@@ -95,7 +93,8 @@ public final class Turns {
         }
         String words = text;
         return start(kind, words, () -> {
-            if (!available(id) && kind != Kind.DROP && kind != Kind.LOOK)
+            if (world.entity(id).isEmpty()) return Result.fail("That is gone.");
+            if (!available(id) && kind != Kind.DROP && kind != Kind.TAKE && kind != Kind.LOOK)
                 return Result.fail("That is no longer usable.");
             EntityId actor = sim.player().id();
             return switch (kind) {

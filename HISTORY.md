@@ -70,3 +70,9 @@ Verification included 45 passing tests via ./mvnw test, a seed 42 headless smoke
 ## Pass A playtest follow-up
 
 Small swords no longer block tiles, including earlier saved examples. Enter in the pack opens a paged full name for free. Existing joining rules remain unchanged. ./mvnw test passed 46 tests. The final smoke used ./mvnw exec:java -Dexec.args="--smoke --seed 42 --durations durations.properties --save /tmp/tmp.Mg0EM2E2Rd/turn-final.dat" with a unique temporary directory. A live Swing harness sent keys to the panel and verified idle time, movement, interruption at second 32, and waiting to second 38.
+
+## Pass B — object states and relationships
+
+The creator accepted Pass A.5 after all ten playtests. Breakage now terminates the original object's functions, conserves the mass of its pieces, and cannot be repeated. Damage weakens resistance provisionally. Expiry removes active capabilities and authority. Held hosts use their carrier's location. Physical loss releases occupants even without an interpreter proposal. Expiring carriers drop belongings. Removed components of a join have archived histories, and the result records its creator. Possession ends on drop independently of ownership. Repeated identical knowledge is deduplicated and secondhand dates no longer establish long direct experience. No payment redesign.
+
+Experimental choices include a single-item lift check against body mass, inert debris that can be moved but cannot serve as a tool or ingredient, and host loss releasing occupants on the host tile. No general inventory cap or exchange rates. ./mvnw test passed 53 tests, including save/load and adversarial state sequences in PhysicalStateTest.

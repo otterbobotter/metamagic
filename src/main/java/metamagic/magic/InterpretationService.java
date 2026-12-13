@@ -109,13 +109,6 @@ public final class InterpretationService {
             }
             case CONSUME_OFFERING -> {
                 Entity offering = world.require(p.targetId());
-                // find and clear the holder first, so nothing dangles
-                for (Entity actorEnt : world.entities()) {
-                    ActorComponent ac = actorEnt.getComponent(ActorComponent.class);
-                    if (ac != null && ac.holds(p.targetId())) ac.release(p.targetId());
-                }
-                world.connectionsInvolving(p.targetId()).stream()
-                        .filter(c -> c.kind() == ConnectionKind.HELD_BY).toList().forEach(world::removeConnection);
                 offering.addHistory(world.now(), req.actorId(), "was accepted as an offering and taken by the spirits");
                 String name = offering.name();
                 world.removeEntity(p.targetId());
@@ -143,12 +136,8 @@ public final class InterpretationService {
             }
             case RELEASE_SPIRIT -> {
                 Entity host = world.require(p.targetId());
-                PositionComponent hp = host.getComponent(PositionComponent.class);
-                EntityId spiritId = findBoundSpirit(p.targetId());
-                if (spiritId != null && hp != null) {
-                    Foundations.releaseSpirit(world, req.actorId(), spiritId, hp.mapId(), hp.x() + 1, hp.y());
-                }
-                return host.name() + " goes quiet.";
+                if (!Foundations.releaseOccupants(world, req.actorId(), host)) return null;
+                return "Something slips free of the " + host.name() + ".";
             }
             case ADD_CONNECTION -> {
                 ConnectionKind kind = ConnectionKind.valueOf(p.detail());
@@ -164,14 +153,6 @@ public final class InterpretationService {
                 actor.addHistory(world.now(), null, "suffered backlash: " + p.detail());
                 return "The working backfires on you: " + p.detail();
             }
-        }
-        return null;
-    }
-
-    private EntityId findBoundSpirit(EntityId hostId) {
-        for (Entity e : world.entities()) {
-            SpiritComponent sc = e.getComponent(SpiritComponent.class);
-            if (sc != null && hostId.equals(sc.boundHostId())) return e.id();
         }
         return null;
     }
@@ -193,7 +174,7 @@ public final class InterpretationService {
                 out.add(e.id());
             } else if (sc.isBound()) {
                 Entity host = world.entity(sc.boundHostId()).orElse(null);
-                PositionComponent hp = host == null ? null : host.getComponent(PositionComponent.class);
+                PositionComponent hp = host == null ? null : world.location(host);
                 if (hp != null && hp.mapId().equals(pos.mapId())
                         && Math.max(Math.abs(hp.x() - pos.x()), Math.abs(hp.y() - pos.y())) <= 6) {
                     out.add(e.id());
@@ -208,7 +189,8 @@ public final class InterpretationService {
                                               List<EntityId> involvedIds, Set<String> contextTags, String physicalSummary) {
         Entity actor = world.require(actorId);
         ActorComponent ac = actor.getComponent(ActorComponent.class);
-        List<EntityId> offerings = ac == null ? List.of() : List.copyOf(ac.heldIds());
+        List<EntityId> offerings = ac == null ? List.of() : ac.heldIds().stream()
+                .filter(id -> Foundations.usable(world, world.entity(id).orElse(null))).toList();
         List<EntityId> spirits = presentSpirits(actorId);
         String summary = buildWorldSummary(actor, involvedIds, offerings, spirits);
         return new InterpretationRequest(world.now(), actorId, kind, verbatimText, physicalSummary,

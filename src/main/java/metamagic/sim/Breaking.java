@@ -7,6 +7,8 @@ import metamagic.entity.components.ActorComponent;
 import metamagic.entity.components.MatterComponent;
 import metamagic.entity.components.SpiritComponent;
 import metamagic.world.World;
+import metamagic.foundation.Foundations;
+import metamagic.entity.components.TransitionComponent;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -33,7 +35,11 @@ public final class Breaking {
         Entity actor = world.require(actorId);
         Entity target = world.require(targetId);
 
-        MatterComponent actorMatter = actor.getComponent(MatterComponent.class);
+        if (!actor.hasComponent(ActorComponent.class) || target.hasComponent(ActorComponent.class)
+                || target.hasComponent(TransitionComponent.class))
+            return new Assessment(Outcome.CANNOT, 0, 0, "Choose a loose object.");
+        if (!Foundations.usable(world, target))
+            return new Assessment(Outcome.CANNOT, 0, 0, "There is nothing left to break.");
         MatterComponent targetMatter = target.getComponent(MatterComponent.class);
         if (target.hasComponent(SpiritComponent.class) && target.getComponent(SpiritComponent.class).boundHostId() == null) {
             return new Assessment(Outcome.CANNOT, 0, 0,
@@ -48,7 +54,7 @@ public final class Breaking {
         if (power >= resistance) {
             return new Assessment(Outcome.BREAK, resistance, power, "");
         }
-        if (power >= resistance - 2) {
+        if (!targetMatter.hasTag(Tags.DAMAGED) && power >= resistance - 2) {
             return new Assessment(Outcome.DAMAGE, resistance, power,
                     "You strike at the " + target.name() + ", but it holds together — damaged, not broken.");
         }
@@ -76,7 +82,7 @@ public final class Breaking {
         if (mass >= 100) base += 3;
         else if (mass >= 25) base += 2;
         else if (mass >= 10) base += 1;
-        if (matter.hasTag(Tags.BROKEN)) base = Math.max(0, base / 2); // already broken: easier to finish
+        if (matter.hasTag(Tags.DAMAGED)) base = Math.max(0, base - 2); // provisional structural weakening
         return base;
     }
 
@@ -95,7 +101,7 @@ public final class Breaking {
         for (EntityId heldId : ac.heldIds()) {
             if (heldId.equals(excludeTargetId)) continue; // the victim is not its own tool
             Entity held = world.entity(heldId).orElse(null);
-            if (held == null) continue;
+            if (!Foundations.usable(world, held)) continue;
             MatterComponent m = held.getComponent(MatterComponent.class);
             if (m == null) continue;
             int b = 0;

@@ -2,6 +2,7 @@ package metamagic.persistence;
 
 import metamagic.world.World;
 import metamagic.entity.Tags;
+import metamagic.foundation.Foundations;
 import metamagic.entity.components.ItemComponent;
 import metamagic.entity.components.MatterComponent;
 
@@ -34,7 +35,9 @@ public final class FileWorldStore {
             for (var e : world.entities()) {
                 var item = e.getComponent(ItemComponent.class);
                 var matter = e.getComponent(MatterComponent.class);
-                if (item != null && item.blocksMovement() && item.glyph() == '/' && matter != null
+                if (matter != null && (matter.hasTag(Tags.BROKEN) || matter.hasTag(Tags.EXPIRED))) {
+                    Foundations.retire(world, e, null);
+                } else if (item != null && item.blocksMovement() && item.glyph() == '/' && matter != null
                         && matter.hasTag(Tags.BLADE) && matter.hasTag(Tags.WEAPON)) {
                     e.addComponent(new ItemComponent(item.glyph(), false, item.observableDescription()));
                 }

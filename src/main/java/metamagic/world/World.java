@@ -3,6 +3,9 @@ package metamagic.world;
 import metamagic.entity.Entity;
 import metamagic.entity.EntityId;
 import metamagic.entity.components.PositionComponent;
+import metamagic.entity.components.ActorComponent;
+import metamagic.entity.HistoryEntry;
+import metamagic.foundation.Foundations;
 import metamagic.foundation.Connection;
 import metamagic.foundation.ConnectionKind;
 import metamagic.foundation.KnowledgeEntry;
@@ -82,10 +85,41 @@ public final class World implements Serializable {
     public Collection<Entity> entities() { return Collections.unmodifiableCollection(entities.values()); }
     public int entityCount() { return entities.size(); }
 
-    /** Physical removal (consumed offerings, annihilated matter). ID is never reused. Knowledge about it is retained. */
+    /** Carried things share a location with their holder, never a separate map entry. */
+    public PositionComponent location(Entity e) {
+        var position = e.getComponent(PositionComponent.class);
+        if (position != null) return position;
+        for (Connection c : connections) {
+            if (c.kind() != ConnectionKind.HELD_BY || !c.toId().equals(e.id())) continue;
+            Entity holder = entities.get(c.fromId());
+            if (holder == null) continue;
+            ActorComponent ac = holder.getComponent(ActorComponent.class);
+            if (ac != null && ac.holds(e.id())) return holder.getComponent(PositionComponent.class);
+        }
+        return null;
+    }
+
+    // Consumed ingredients leave evidence without staying in the simulation.
+    private Map<EntityId, List<HistoryEntry>> archivedHistories;
+    public List<HistoryEntry> historyOf(EntityId id) {
+        Entity e = entities.get(id);
+        if (e != null) return e.history();
+        return archivedHistories == null ? List.of() : archivedHistories.getOrDefault(id, List.of());
+    }
+
     public void removeEntity(EntityId id) {
         Entity e = entities.get(id);
-        if (e != null) detachFromIndex(e);
+        if (e == null) return;
+        Foundations.detachOccupants(this, e, null);
+        for (var c : connectionsInvolving(id)) {
+            if (c.kind() == ConnectionKind.HELD_BY && c.toId().equals(id)) {
+                var holder = require(c.fromId()).getComponent(ActorComponent.class);
+                if (holder != null) holder.release(id);
+            }
+        }
+        if (archivedHistories == null) archivedHistories = new HashMap<>();
+        archivedHistories.put(id, List.copyOf(e.history()));
+        detachFromIndex(e);
         entities.remove(id);
         connections.removeIf(c -> c.involves(id));
         sovereigntyClaims.removeIf(s -> s.targetId().equals(id) || s.holderId().equals(id));
@@ -214,7 +248,13 @@ public final class World implements Serializable {
     public void removeSovereignty(SovereigntyClaim claim) { sovereigntyClaims.remove(claim); }
 
     // --- knowledge / information (§16) ---
-    public void addKnowledge(KnowledgeEntry entry) { knowledge.add(entry); }
+    public void addKnowledge(KnowledgeEntry entry) {
+        for (var known : knowledge) {
+            if (known.observerId().equals(entry.observerId()) && known.subjectId().equals(entry.subjectId())
+                    && known.kind() == entry.kind() && known.detail().equals(entry.detail())) return;
+        }
+        knowledge.add(entry);
+    }
     public List<KnowledgeEntry> knowledge() { return Collections.unmodifiableList(knowledge); }
     public List<KnowledgeEntry> knowledgeBy(EntityId observerId) {
         return knowledge.stream().filter(k -> k.observerId().equals(observerId)).toList();

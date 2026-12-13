@@ -56,7 +56,7 @@ public final class Simulation {
         SpiritComponent sc = entity.getComponent(SpiritComponent.class);
         if (sc != null && sc.isBound()) {
             Entity host = world.entity(sc.boundHostId()).orElse(null);
-            PositionComponent hp = host == null ? null : host.getComponent(PositionComponent.class);
+            PositionComponent hp = host == null ? null : world.location(host);
             if (hp != null && pp != null && hp.mapId().equals(pp.mapId())) return Lod.ACTIVE;
         }
         return entity.playerTouched() ? Lod.PERSISTENT : Lod.ABSTRACT;
@@ -134,7 +134,7 @@ public final class Simulation {
 
     private int interval(Entity e) {
         var auto = e.getComponent(AutonomousComponent.class);
-        if (auto == null || e == player()) return 0;
+        if (auto == null || e == player() || !Foundations.usable(world, e)) return 0;
         if (auto.intervalSeconds() > 0) return auto.intervalSeconds();
         if (e.hasComponent(SpiritComponent.class)) return durations.get(Kind.SPIRIT);
         var matter = e.getComponent(MatterComponent.class);
@@ -195,6 +195,7 @@ public final class Simulation {
 
     /** Return false when no more work is needed during this advance. */
     private boolean actAutonomously(Entity e) {
+        if (interval(e) == 0) return false;
         PositionComponent pos = e.getComponent(PositionComponent.class);
         var life = e.getComponent(LongevityComponent.class);
         if (pos == null || (life != null && life.expiredAt(world.now()))) return false;
@@ -301,6 +302,7 @@ public final class Simulation {
                                 'h', false, "A chair broken in the fighting.");
                 MatterComponent rubbleMatter = rubble.getComponent(MatterComponent.class);
                 if (rubbleMatter != null) rubbleMatter.addTag(Tags.BROKEN);
+                Foundations.retire(world, rubble, null);
                 rubble.addHistory(world.now(), null, "broken during the war");
                 EntityFactory.place(world, rubble, map.id(), p.x(), p.y());
             }
