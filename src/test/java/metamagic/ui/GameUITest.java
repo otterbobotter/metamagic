@@ -150,7 +150,13 @@ class GameUITest {
         type("ll");
         assertEquals(new Pos(16,18), pos.pos());
         assertEquals(4, world.seconds(), "a committed blocked step also takes time");
-        type(",i1\n");
+        type(",i1");
+        var rows = ui.packLines(java.util.List.of(item.id()));
+        assertTrue(rows.size() > 1);
+        assertTrue(rows.stream().allMatch(row -> row.selected() && row.text().length() <= 23));
+        assertEquals(name, rows.stream().map(row -> row.text().substring(3))
+                .collect(java.util.stream.Collectors.joining(" ")));
+        type("\n");
         assertEquals(6, world.seconds());
         type("d");
         assertTrue(player.getComponent(ActorComponent.class).holds(item.id()), "name viewer is modal");

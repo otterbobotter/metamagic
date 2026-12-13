@@ -83,6 +83,8 @@ public final class GameUI {
     private int examineIndex = -1;
     private boolean inventoryOpen = false;
     private int inventorySelected;
+    private int nameOffset = -1;
+    private static final int PACK_ROWS = 18;
     private EntityId ingredient;
     private EntityId writingOn;
 
@@ -246,6 +248,15 @@ public final class GameUI {
 
     private void onKeyInInventory(KeyEvent e) {
         char c = e.getKeyChar();
+        if (nameOffset >= 0) {
+            switch (e.getKeyCode()) {
+                case KeyEvent.VK_ESCAPE, KeyEvent.VK_ENTER -> nameOffset = -1;
+                case KeyEvent.VK_DOWN, KeyEvent.VK_RIGHT -> nameOffset += PACK_ROWS;
+                case KeyEvent.VK_UP, KeyEvent.VK_LEFT -> nameOffset = Math.max(0, nameOffset - PACK_ROWS);
+                default -> { }
+            }
+            return;
+        }
         if (c == 'i' || e.getKeyCode() == KeyEvent.VK_ESCAPE) {
             inventoryOpen = false;
             ingredient = null;
@@ -261,8 +272,7 @@ public final class GameUI {
         }
         EntityId id = held.get(inventorySelected);
         if (e.getKeyCode() == KeyEvent.VK_ENTER) {
-            reading = wrap(world.require(id).name(), MAP_W - 2);
-            page = 0;
+            nameOffset = 0;
             return;
         }
         if (ingredient != null && c != 'c' && c != 'x') return;
@@ -287,7 +297,7 @@ public final class GameUI {
     private boolean eligible(char action, Entity item) {
         return switch (action) {
             case 'w' -> Actions.writable(item);
-            case 'p' -> item.hasComponent(PlantComponent.class) && item.getComponent(PlantComponent.class).growthStage() == 0;
+            case 'p' -> item.hasComponent(PlantComponent.class) && !item.getComponent(PlantComponent.class).rooted();
             case 'r' -> item.hasComponent(WritingComponent.class);
             default -> true;
         };
@@ -595,7 +605,7 @@ public final class GameUI {
         int x = RIGHT_X;
         int y = MAP_Y;
         if (inventoryOpen && p != null) {
-            renderInventory(p, x, y);
+            renderInventory(x, y);
             return;
         }
         if (help) {
@@ -629,12 +639,14 @@ public final class GameUI {
         if (ac == null || ac.heldIds().isEmpty()) {
             y = writeClipped("(nothing — , takes)", x, y, RIGHT_W, FG); y++;
         } else {
-            int shown = 0;
-            for (EntityId held : ac.heldIds()) {
-                Entity e = world.entity(held).orElse(null);
-                if (e == null) continue;
-                y = writeClipped("- " + e.name(), x, y, RIGHT_W, FG); y++;
-                if (++shown >= 6) { y = writeClipped("...", x, y, RIGHT_W, DIM); y++; break; }
+            int limit = y + 6;
+            for (EntityId id : heldItems()) {
+                var lines = wrap("- " + itemName(world.require(id)), RIGHT_W);
+                if (y + lines.size() > limit) {
+                    writeClipped("i for full pack", x, y++, RIGHT_W, DIM);
+                    break;
+                }
+                for (String line : lines) writeClipped(line, x, y++, RIGHT_W, FG);
             }
         }
         y += 1;
@@ -656,28 +668,77 @@ public final class GameUI {
         }
     }
 
-    private void renderInventory(Entity p, int x, int y) {
-        y = writeClipped("Pack", x, y, RIGHT_W, ACCENT); y++;
+    private String itemName(Entity e) {
+        var matter = e.getComponent(MatterComponent.class);
+        if (matter != null) {
+            if (matter.hasTag(Tags.EXPIRED)) return "remains of " + e.name();
+            if (matter.hasTag(Tags.BROKEN)) return "pieces of " + e.name();
+            if (matter.hasTag(Tags.DAMAGED)) return "damaged " + e.name();
+        }
+        return e.name();
+    }
+
+    record PackLine(String text, boolean selected) {}
+
+    List<PackLine> packLines(List<EntityId> held) {
+        // Start at the selection and fit whole neighbours around it.
+        List<PackLine> rows = new ArrayList<>();
+        if (held.isEmpty()) return rows;
+        for (int i = inventorySelected; i >= 0; i--) {
+            boolean selected = i == inventorySelected;
+            var lines = packItem(held.get(i), i, selected);
+            if (selected && lines.size() > PACK_ROWS) {
+                rows.addAll(lines.subList(0, PACK_ROWS - 1));
+                rows.add(new PackLine("Enter for more...", true));
+                return rows;
+            }
+            if (rows.size() + lines.size() > PACK_ROWS) break;
+            rows.addAll(0, lines);
+        }
+        for (int i = inventorySelected + 1; i < held.size(); i++) {
+            var lines = packItem(held.get(i), i, false);
+            if (rows.size() + lines.size() > PACK_ROWS) break;
+            rows.addAll(lines);
+        }
+        return rows;
+    }
+
+    private List<PackLine> packItem(EntityId id, int index, boolean selected) {
+        String prefix = (selected ? ">" : " ") + (index + 1) + " ";
+        List<PackLine> lines = new ArrayList<>();
+        for (String part : wrap(sanitizeForPanel(itemName(world.require(id))), RIGHT_W - prefix.length())) {
+            lines.add(new PackLine(prefix + part, selected));
+            prefix = " ".repeat(prefix.length());
+        }
+        return lines;
+    }
+
+    private void renderInventory(int x, int y) {
         List<EntityId> held = heldItems();
         inventorySelected = clamp(inventorySelected, 0, Math.max(0, held.size() - 1));
+        writeClipped("Pack   " + held.size() + " held", x, y++, RIGHT_W, ACCENT);
         if (held.isEmpty()) writeClipped("(empty)", x, y++, RIGHT_W, FG);
-        int first = inventorySelected / 14 * 14;
-        for (int i = first; i < Math.min(first + 14, held.size()); i++) {
-            String marker = i == inventorySelected ? ">" : " ";
-            writeClipped(marker + (i + 1) + " " + world.require(held.get(i)).name(), x, y++, RIGHT_W,
-                    i == inventorySelected ? ACCENT : FG);
+        else if (nameOffset >= 0) {
+            var lines = wrap(sanitizeForPanel(itemName(world.require(held.get(inventorySelected)))), RIGHT_W);
+            int last = (lines.size() - 1) / PACK_ROWS;
+            nameOffset = Math.min(nameOffset, last * PACK_ROWS);
+            for (int i = nameOffset; i < Math.min(lines.size(), nameOffset + PACK_ROWS); i++)
+                writeClipped(lines.get(i), x, y++, RIGHT_W, ACCENT);
+            writeClipped("Arrows  " + (1 + nameOffset / PACK_ROWS) + "/" + (1 + last), x, y + 1, RIGHT_W, DIM);
+            writeClipped("Esc back to pack", x, y + 2, RIGHT_W, DIM);
+            return;
         }
+        for (PackLine line : packLines(held))
+            writeClipped(line.text(), x, y++, RIGHT_W, line.selected() ? ACCENT : FG);
         y++;
-        writeClipped("Up/down   " + held.size() + " held", x, y++, RIGHT_W, DIM);
         if (ingredient != null) {
-            writeClipped("Join " + world.require(ingredient).name(), x, y++, RIGHT_W, ACCENT);
+            writeClipped("Joining item " + (1 + held.indexOf(ingredient)), x, y++, RIGHT_W, ACCENT);
             writeClipped("c on second item", x, y++, RIGHT_W, FG);
         } else {
             writeClipped("x look  d drop  B break", x, y++, RIGHT_W, FG);
             writeClipped("w write  r read", x, y++, RIGHT_W, FG);
             writeClipped("c join   p plant", x, y++, RIGHT_W, FG);
         }
-        writeClipped("Enter full name", x, y++, RIGHT_W, DIM);
         writeClipped("Esc close", x, y, RIGHT_W, DIM);
     }
 
@@ -767,6 +828,7 @@ public final class GameUI {
         else if (!reading.isEmpty()) bottom = "Arrows turn pages   Esc close";
         else if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
         else if (mode == Mode.WRITE) bottom = "Write: " + input + "_   (Enter to write, Esc to cancel)";
+        else if (nameOffset >= 0) bottom = "Arrows scroll name   Esc back to pack";
         else if (inventoryOpen) bottom = "Up/down or 1-9 select   Enter full name   x examine   Esc close";
         else if (looking) bottom = "x next  Enter examine  , take  B break  r read  Esc close";
         else bottom = "Arrows move  x look  , take  i pack  s speak  . wait  Space wait...  ? help";

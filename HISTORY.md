@@ -80,3 +80,7 @@ Experimental choices include a single-item lift check against body mass, inert d
 ## Pass B — planting and growth
 
 Carrying and dropping a sapling pause growth. Planting in grass, forest or meadow resumes prior progress without adding Longevity. Mature or established trees cannot be picked up. Terrain and single-plant checks are experimental. ./mvnw test passed 55 tests including failed planting, uprooting, save/load, time on another map, maturation and destruction.
+
+## Pass B — sidebar
+
+Item names and visible condition now wrap in the pack and the normal holding list. Enter scrolls exceptionally long names inside the sidebar. ./mvnw test passed 55 tests including selection, line width and full name reconstruction.
