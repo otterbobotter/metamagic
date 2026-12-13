@@ -63,7 +63,7 @@ Requires a JDK 21 or newer. No system Maven install needed.
 ./mvnw compile exec:java -Dexec.args="--load metamagic-save.dat"
 ```
 
-### Turn-based playtest
+### Pass B playtest
 
 Run `./mvnw compile exec:java -Dexec.args="--seed 42"`. The clock advances
 only when you act. Try three steps, then wait six seconds with `.`.
@@ -92,21 +92,35 @@ Omitted entries use defaults. Changes take effect at launch. The old
 | s or w | Speak or write. Enter submits and Esc cancels. Writing replaces the previous text on the chosen surface. |
 | Ctrl+S | Save to metamagic-save.dat unless a different --save path was given. |
 | ? or backtick | Help or developer diagnostics. |
+| Shift+N after death | Start another character in the same world, with an empty pack and separate memories. |
 
 For a quick house trip, head northwest to the house with its door at (9,9).
 The ground floor has a book, paper and a vessel. The stairs are on the left.
 Try going upstairs and back, then walk out and continue south into the street.
 
-**Known limitations.** Object destruction, planting, magical payment and
-semantic interpretation remain experimental. In particular, the weather
-experiment can consume an arbitrary held item. Carry only the intended
-offering when trying it.
+#### Try planting on seed 81
 
-Try: find a weather spirit (faint colored letters drift where their nature
-gathers — look for weather spirits on rocky ground), hold a clay
-vessel as an offering, stand close, and say *"spirits, bring rain"*. What
-breaking a thing *means* — surrender, sacrifice, destruction, liberation —
-depends on how and why you break it.
+Run `./mvnw compile exec:java -Dexec.args="--seed 81"` with the default durations.
+From spawn, walk east 29 steps with lowercase L and southeast once with
+lowercase N. Pick up the sapling with comma and plant it with `p`.
+Walk northwest once with `y` and west four times with `h`. Wait three hours
+(Space, `3h`, Enter, Enter), then another 23 hours. Walk east four steps.
+The tree southeast of you should now be mature and block that tile.
+
+Carrying and dropping a sapling pause growth. Plant in grass, meadow or
+forest. The original lifespan continues even with the roots out of soil.
+
+#### Try breakage
+
+Take a sheet of paper, write on it, then break it with B in the pack.
+Check that the pieces can't be written on, read, or broken again. Drop
+them and walk over them. A damaged object may still function until it breaks.
+
+**Known limitations.** Joining is still rudimentary. Spirit binding is
+available to simulation tests only. The keyword weather experiment can
+consume an unintended held item, and the magical payment validator has
+known gaps. Carry only the intended offering when trying it. The optional
+language model integration remains unverified.
 
 ## Status
 

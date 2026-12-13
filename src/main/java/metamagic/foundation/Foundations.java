@@ -172,6 +172,8 @@ public final class Foundations {
                 Tags.WRITTEN, Tags.BOOK, Tags.CONTAINER, Tags.WATER_FILLED, Tags.PLANT, Tags.TREE,
                 Tags.LIVING, Tags.SPIRIT, Tags.SPIRIT_INHABITED, Tags.ANIMOUS, Tags.BREAKABLE,
                 Tags.CHAIR, Tags.FURNITURE, Tags.TABLE, Tags.FOOD)) m.removeTag(tag);
+        if (e.id().equals(world.currentPlayerCharacterId()) && e.hasComponent(ActorComponent.class))
+            e.setName("a former traveler");
         e.removeComponent(ActorComponent.class);
         e.removeComponent(PlantComponent.class);
         e.removeComponent(AutonomousComponent.class);

@@ -226,4 +226,47 @@ class PhysicalStateTest {
         assertFalse(a.getComponent(MatterComponent.class).hasTag(Tags.TREE));
         assertTrue(b.getComponent(MatterComponent.class).hasTag(Tags.TREE));
     }
+
+    @Test void releaseDuringWaitActivatesTheFreedSpiritInTheSameAdvance() {
+        w.moveEntity(sim.player(), here.mapId(), 15, 18);
+        var host = held(EntityFactory.vessel(w));
+        var spirit = bind(host);
+        var map = w.requireMap(here.mapId());
+        map.setTerrain(here.pos(), Terrain.GRASS);
+        var destination = here.pos().moved(1, 0);
+        map.setTerrain(destination, Terrain.ROCK);
+        host.addComponent(new LongevityComponent(1));
+        sim.advance(63);
+        assertEquals(65, w.seconds());
+        assertFalse(spirit.getComponent(SpiritComponent.class).isBound());
+        assertTrue(w.entitiesAt(here.mapId(), destination).contains(spirit));
+    }
+
+    @Test void unsupportedReleaseCannotFreeSpiritOnDamage() {
+        var host = held(EntityFactory.objectForGenerator(w, "wooden bench", 30, Set.of(Tags.WOOD), 'h', true, "A bench."));
+        var spirit = bind(host);
+        var misleading = new Simulation(w, (request, world) -> new Interpretation.Builder()
+                .propose(FoundationProposal.of(FoundationProposal.Kind.RELEASE_SPIRIT, me, host.id(), "mistake")).build());
+        assertTrue(Actions.breakAction(w, misleading, me, host.id(), "", Set.of("structurally-broken")).success());
+        assertTrue(host.getComponent(MatterComponent.class).hasTag(Tags.DAMAGED));
+        assertEquals(host.id(), spirit.getComponent(SpiritComponent.class).boundHostId());
+        assertTrue(turns.use(Kind.DROP, host.id(), "").success());
+        assertTrue(w.entitiesAt(here.mapId(), here.pos()).contains(host));
+        assertTrue(sim.interpretations().presentSpirits(me).contains(spirit.id()));
+    }
+
+    @Test void oldBrokenAndExpiredObjectsAreInertOnLoad(@TempDir Path dir) throws Exception {
+        var chair = EntityFactory.place(w, EntityFactory.woodenChair(w), here.mapId(), 15, 18);
+        var book = held(EntityFactory.book(w, "Old book", "Old writing"));
+        chair.getComponent(MatterComponent.class).addTag(Tags.BROKEN);
+        book.getComponent(MatterComponent.class).addTag(Tags.EXPIRED);
+        var file = dir.resolve("legacy.dat");
+        FileWorldStore.save(w, file);
+        World copy = FileWorldStore.load(file);
+        assertFalse(copy.require(chair.id()).getComponent(ItemComponent.class).blocksMovement());
+        assertFalse(copy.require(book.id()).hasComponent(WritingComponent.class));
+        assertTrue(copy.claimsOver(book.id()).isEmpty());
+        assertFalse(Actions.read(copy, me, book.id()).success());
+        assertTrue(Actions.drop(copy, me, book.id()).success());
+    }
 }

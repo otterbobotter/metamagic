@@ -159,6 +159,17 @@ public final class GameUI {
             }
             return;
         }
+        if (player() != null && !player().hasComponent(ActorComponent.class)) {
+            if (e.getKeyChar() == 'N' && sim.startNextCharacter()) {
+                inventoryOpen = looking = debug = help = false;
+                reading = List.of();
+                examineTarget = ingredient = writingOn = null;
+                nameOffset = examineIndex = -1;
+                log.clear();
+                addLog("You arrive in the settlement.");
+            }
+            return;
+        }
         if (mode != Mode.NORMAL) {
             onKeyInInputMode(e);
             return;
@@ -182,6 +193,7 @@ public final class GameUI {
             examineIndex = -1;
             return;
         }
+        if (ch == 'N') return;
         if (ch == 'B') {
             doBreak();
             return;
@@ -527,7 +539,7 @@ public final class GameUI {
                     ItemComponent item = best.getComponent(ItemComponent.class);
                     if (item != null) c = item.glyph();
                     fg = entityColor(best);
-                    if (best.equals(player())) { c = '@'; fg = Color.WHITE; }
+                    if (best.equals(player()) && best.hasComponent(ActorComponent.class)) { c = '@'; fg = Color.WHITE; }
                 }
                 panel.write(c, MAP_X + sx, MAP_Y + sy, fg, bg);
             }
@@ -823,7 +835,9 @@ public final class GameUI {
 
     private void renderBottom() {
         String bottom;
-        if (turns.remaining() > 0) bottom = turns.remaining() + "s left   Space continue   Enter finish   Esc stop";
+        if (player() != null && !player().hasComponent(ActorComponent.class))
+            bottom = "Your life has ended.  N start a new character in this world   Ctrl+S save";
+        else if (turns.remaining() > 0) bottom = turns.remaining() + "s left   Space continue   Enter finish   Esc stop";
         else if (mode == Mode.WAIT) bottom = "Wait (30s, 5m, 2h): " + input + "_   Enter confirm   Esc cancel";
         else if (!reading.isEmpty()) bottom = "Arrows turn pages   Esc close";
         else if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";

@@ -109,7 +109,7 @@ Deterministic keyword/context rules — a floor, not a ceiling:
   spirit + rain request proposes consuming an offering and setting rain.
   (All thresholds **[provisional]** experiments, §54.)
 - **Breaking:** meaning from context — bound vessel or "liberation" tag →
-  liberation (proposes releasing the spirit); spoken surrender → surrender;
+  liberation. Physical destruction releases occupants independently of the judgment. Spoken surrender → surrender;
   sacrifice context → sacrifice; else destruction (§20). Resonances follow
   the perceived meaning.
 - **Writing:** commitment vocabulary (agree/promise/swear/…) marks an

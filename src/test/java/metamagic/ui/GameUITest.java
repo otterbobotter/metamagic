@@ -18,8 +18,10 @@ class GameUITest {
     private final GameUI ui = new GameUI(sim, null);
     private final Canvas source = new Canvas();
 
-    private void type(String keys) {
-        keys.chars().forEach(c -> ui.onKey(new KeyEvent(source, KeyEvent.KEY_PRESSED, 0, 0,
+    private void type(String keys) { type(ui, keys); }
+
+    private void type(GameUI target, String keys) {
+        keys.chars().forEach(c -> target.onKey(new KeyEvent(source, KeyEvent.KEY_PRESSED, 0, 0,
                 c == ' ' || c == 27 || c == 10 ? c : 0, (char)c)));
     }
 
@@ -163,5 +165,58 @@ class GameUITest {
         type("\033d");
         assertFalse(player.getComponent(ActorComponent.class).holds(item.id()));
         assertEquals(7, world.seconds());
+    }
+
+    @Test void aNewCharacterCanRecoverPossessionsButDoesNotInheritKnowledge() {
+        Entity diary = EntityFactory.place(world, EntityFactory.book(world, "Diary", "Secret"),
+                pos.mapId(), pos.x(), pos.y());
+        type(",r\033");
+        assertFalse(world.knowledgeBy(player.id()).isEmpty());
+        player.addComponent(new LongevityComponent(1));
+        type(" 5m\n\n");
+        assertEquals(60, world.seconds());
+        assertFalse(player.hasComponent(ActorComponent.class));
+        assertTrue(world.entitiesAt(pos.mapId(),pos.pos()).contains(diary));
+        type("h,s");
+        assertEquals(60, world.seconds());
+        type("N");
+        var next = sim.player();
+        assertNotEquals(player.id(), next.id());
+        assertTrue(world.knowledgeBy(next.id()).isEmpty());
+        assertTrue(next.getComponent(ActorComponent.class).heldIds().isEmpty());
+        assertTrue(world.entity(player.id()).isPresent());
+        type("N");
+        assertSame(next, sim.player());
+        type("xx,r");
+        assertTrue(next.getComponent(ActorComponent.class).holds(diary.id()));
+        assertTrue(world.knowledgeAbout(next.id(),diary.id()).stream().anyMatch(k -> k.detail().contains("Secret")));
+    }
+
+    @Test void walkFromSpawnToWildSaplingPlantWaitAndReturn() {
+        World w = WorldGenerator.generate(81);
+        Simulation simulation = new Simulation(w);
+        GameUI game = new GameUI(simulation, null);
+        var position = simulation.player().getComponent(PositionComponent.class);
+        var start = position.mapId();
+        type(game, "l".repeat(29) + "n");
+        assertNotEquals(start, position.mapId());
+        var sapling = w.entitiesAt(position.mapId(), position.pos()).stream()
+                .filter(e -> e.hasComponent(PlantComponent.class)).findFirst().orElseThrow();
+        var plant = sapling.getComponent(PlantComponent.class);
+        type(game, ",");
+        assertFalse(plant.rooted());
+        type(game, "p");
+        assertTrue(plant.rooted());
+        type(game, "yhhhh");
+        assertEquals(start, position.mapId());
+        type(game, " 3h\n\n");
+        assertEquals(1, plant.growthStage());
+        type(game, " 23h\n\n");
+        assertEquals(2, plant.growthStage());
+        type(game, "llll");
+        assertEquals(sapling.getComponent(PositionComponent.class).mapId(), position.mapId());
+        assertEquals(new Pos(2,18), position.pos());
+        type(game, "n");
+        assertEquals(new Pos(2,18), position.pos());
     }
 }

@@ -134,6 +134,27 @@ min expiry, ingredient history; incoherent joins are refused).
 other people's claims, no "a spirit lives in this". Examination records observations separately (§16). The `` ` `` debug overlay (developers only, §49)
 shows the hidden state.
 
+## Physical state (Pass B)
+
+Damage is reversible in principle, though no repair action is implemented.
+The provisional resistance reduction applies once. Structural failure and
+expiry use `Foundations.retire` to remove former functions and claims.
+The same entity retains mass, material, history and weakened relationships.
+Debris can be moved but cannot be used, joined or broken again.
+`World.location` resolves a held object's carrier without adding another
+map index entry. Loss of a host releases its occupants at that location.
+A spirit released during an advance can take its next turn within that advance.
+
+Drop ends possession without transferring ownership. A joined item has a
+creation claim and ingredient IDs. `World.historyOf` includes archived
+histories of removed ingredients. Repeated identical knowledge is deduplicated.
+The provisional intimacy heuristic needs old direct experience and a sustained
+link. The knowledge record alone does not capture every nuance of familiarity.
+
+`PlantComponent` tracks time out of soil separately from Longevity.
+Picking up a sapling pauses growth until planting. Growth resumes from the
+previous stage. Grounded plants update by elapsed minutes, including off-map.
+
 ## Persistence (§47) **[provisional format]**
 
 `FileWorldStore` serializes the whole `World` (Java serialization): entities,
@@ -141,7 +162,7 @@ histories, connections, claims, knowledge, maps, region, clock, interpretations.
 Save with `Ctrl+S` → `metamagic-save.dat`; load with `--load`. This format is
 **version-fragile by design for now**; replace with a versioned format before
 worlds must survive across releases. World state is independent of characters:
-a dead character expires into a remnant and a new character joins the same world.
+a dead character leaves belongings on the ground. Shift+N starts a new character in the settlement after death.
 
 ## Known limitations / natural next experiments
 

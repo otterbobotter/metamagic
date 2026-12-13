@@ -6,6 +6,7 @@ import metamagic.entity.EntityId;
 import metamagic.entity.Tags;
 import metamagic.entity.components.*;
 import metamagic.foundation.Foundations;
+import metamagic.foundation.ConnectionKind;
 import metamagic.magic.*;
 import metamagic.world.*;
 
@@ -45,6 +46,27 @@ public final class Simulation {
     public Entity player() {
         EntityId id = world.currentPlayerCharacterId();
         return id == null ? null : world.entity(id).orElse(null);
+    }
+
+    /** Provisional entry point for a fresh character. No memories or possessions are copied. */
+    public boolean startNextCharacter() {
+        Entity former = player();
+        if (former == null || former.hasComponent(ActorComponent.class) || turns.remaining() != 0) return false;
+        var cell = world.region().settlementCell();
+        var map = WorldGenerator.generateLocalMap(world, cell.x(), cell.y());
+        catchUpMap(map.id());
+        Pos center = new Pos(map.width() / 2 + 1, map.height() / 2);
+        for (int offset = 0; offset < map.width(); offset++) {
+            Pos candidate = new Pos((center.x() + offset) % map.width(), center.y());
+            if (Actions.Blocks.isBlocking(world, map, candidate, former.id())) continue;
+            var newcomer = EntityFactory.person(world, "You", true);
+            world.placeEntity(newcomer, map.id(), candidate.x(), candidate.y());
+            newcomer.markPlayerTouched();
+            newcomer.addHistory(world.now(), null, "arrived in " + map.name());
+            world.setCurrentPlayerCharacterId(newcomer.id());
+            return true;
+        }
+        return false;
     }
 
     public Lod lodOf(Entity entity) {
@@ -95,13 +117,25 @@ public final class Simulation {
         for (Entity e : candidates) {
             Lod lod = lodOf(e);
             if (lod == Lod.ABSTRACT) continue;
+            var matter = e.getComponent(MatterComponent.class);
+            if (matter != null && matter.hasTag(Tags.EXPIRED)) continue;
             long id = e.id().value();
             var life = e.getComponent(LongevityComponent.class);
             long until = end / 60;
             if (life != null && life.expiryTick() <= until) {
                 until = life.expiryTick() - 1;
                 queue.add(new Event(Math.max(start, life.expiryTick() * 60), Phase.EXPIRY, id, 0,
-                        () -> Foundations.expireIfDue(world, e.id())));
+                        () -> {
+                            var released = world.connectionsInvolving(e.id()).stream()
+                                    .filter(c -> c.kind() == ConnectionKind.INHABITS)
+                                    .map(c -> world.require(c.toId())).toList();
+                            if (Foundations.expireIfDue(world, e.id())) {
+                                for (Entity spirit : released) {
+                                    if (lodOf(spirit) == Lod.ACTIVE) scheduleActor(queue, spirit, world.seconds());
+                                }
+                            }
+                            return false;
+                        }));
             }
             var plant = e.getComponent(PlantComponent.class);
             if (plant != null && plant.rooted() && plant.growthStage() < 2 && until > plant.lastGrowthMinute()) {
@@ -111,9 +145,7 @@ public final class Simulation {
                         () -> { grow(e, through); return false; }));
             }
             if (lod != Lod.ACTIVE || !e.hasComponent(PositionComponent.class)) continue;
-            int every = interval(e);
-            if (every > 0 && next(start, every) <= end)
-                queue.add(new Event(next(start, every), Phase.ACTOR, id, every, () -> actAutonomously(e)));
+            scheduleActor(queue, e, start);
         }
         if (map != null) {
             reflectWarDamage(map);
@@ -130,6 +162,12 @@ public final class Simulation {
                 queue.add(new Event(event.at + event.repeat, event.priority, event.order, event.repeat, event.run));
         }
         world.advanceTo(end);
+    }
+
+    private void scheduleActor(PriorityQueue<Event> queue, Entity e, long after) {
+        int every = interval(e);
+        if (every > 0)
+            queue.add(new Event(next(after, every), Phase.ACTOR, e.id().value(), every, () -> actAutonomously(e)));
     }
 
     private int interval(Entity e) {

@@ -84,3 +84,11 @@ Carrying and dropping a sapling pause growth. Planting in grass, forest or meado
 ## Pass B — sidebar
 
 Item names and visible condition now wrap in the pack and the normal holding list. Enter scrolls exceptionally long names inside the sidebar. ./mvnw test passed 55 tests including selection, line width and full name reconstruction.
+
+## Pass B playable checkpoint
+
+Shift+N after death starts a fresh character near the original settlement square. This provisional entry point does not transfer belongings or memories. A released spirit can act during the remainder of a long wait. Added keyboard sequences for character succession and a complete trip from seed 81 spawn to a planted sapling, an off-map wait, and a return to the mature tree.
+
+Verification: ./mvnw test passed 60 tests, none skipped. ./mvnw exec:java -Dexec.args="--smoke --seed 42 --save /tmp/tmp.Mg0EM2E2Rd/pass-b.dat" completed pickup, joining, growth, travel and save/load. A temporary live Swing harness read the actual sidebar characters, sent B twice and verified one structural change, then continued after death. Separate probes loaded and advanced Pass A and A.5 smoke saves. Tests cover normalizing older broken and expired items, but cannot reconstruct already lost history or possessions.
+
+Open: no playable subjugation action, full crafting, repairs, ghost mechanics or adjudication of magical costs. The payment validator and implicit offering selection still need Pass C. No new magical law established.
