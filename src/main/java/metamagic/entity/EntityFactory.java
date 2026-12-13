@@ -66,7 +66,7 @@ public final class EntityFactory {
     }
     public static Entity sapling(World w) {
         Entity e = object(w, "sapling", 0.8, Set.of(Tags.WOOD, Tags.PLANT, Tags.LIVING, Tags.FLAMMABLE), 't', false,
-                "A young tree, recently planted.", 90);
+                "A slender sapling.", 90);
         e.addComponent(new PlantComponent(w.now()));
         e.addComponent(new AutonomousComponent(0, "grow"));
         return e;

@@ -76,3 +76,7 @@ Small swords no longer block tiles, including earlier saved examples. Enter in t
 The creator accepted Pass A.5 after all ten playtests. Breakage now terminates the original object's functions, conserves the mass of its pieces, and cannot be repeated. Damage weakens resistance provisionally. Expiry removes active capabilities and authority. Held hosts use their carrier's location. Physical loss releases occupants even without an interpreter proposal. Expiring carriers drop belongings. Removed components of a join have archived histories, and the result records its creator. Possession ends on drop independently of ownership. Repeated identical knowledge is deduplicated and secondhand dates no longer establish long direct experience. No payment redesign.
 
 Experimental choices include a single-item lift check against body mass, inert debris that can be moved but cannot serve as a tool or ingredient, and host loss releasing occupants on the host tile. No general inventory cap or exchange rates. ./mvnw test passed 53 tests, including save/load and adversarial state sequences in PhysicalStateTest.
+
+## Pass B — planting and growth
+
+Carrying and dropping a sapling pause growth. Planting in grass, forest or meadow resumes prior progress without adding Longevity. Mature or established trees cannot be picked up. Terrain and single-plant checks are experimental. ./mvnw test passed 55 tests including failed planting, uprooting, save/load, time on another map, maturation and destruction.

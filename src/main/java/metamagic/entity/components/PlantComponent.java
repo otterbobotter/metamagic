@@ -9,6 +9,23 @@ public final class PlantComponent implements Component, Serializable {
     private static final long serialVersionUID = 1L;
     private final long plantedTick;
     private Long lastGrowthMinute;
+    private Long uprootedAt;
+    private long minutesOutOfSoil;
+
+    public boolean rooted() { return uprootedAt == null; }
+    public long growthOrigin() { return plantedTick + minutesOutOfSoil; }
+
+    public void uproot(long now) {
+        if (rooted()) uprootedAt = now;
+    }
+
+    public void plant(long now) {
+        if (rooted()) throw new IllegalStateException("Already rooted");
+        minutesOutOfSoil += now - uprootedAt;
+        uprootedAt = null;
+        lastGrowthMinute = now;
+    }
+
     private int growthStage; // 0 sapling, 1 young, 2 mature
 
     public PlantComponent(long plantedTick) {

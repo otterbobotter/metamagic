@@ -144,6 +144,8 @@ public final class Actions {
             return Result.fail(target.name() + " is out of reach.");
         if (target.hasComponent(SpiritComponent.class) && target.getComponent(SpiritComponent.class).boundHostId() == null)
             return Result.fail("Your fingers pass through " + target.name() + ". Spirits are not held that way.");
+        var plant = target.getComponent(PlantComponent.class);
+        if (plant != null) plant.uproot(world.now());
         world.clearPosition(target);
         ac.hold(targetId);
         if (Foundations.usable(world, target))
@@ -167,6 +169,37 @@ public final class Actions {
         world.placeEntity(target, ap.mapId(), ap.x(), ap.y());
         target.addHistory(world.now(), actorId, "was set down by " + actor.name());
         return Result.ok("You drop the " + target.name() + ".");
+    }
+
+    /** Provisional planting surfaces. Planting uses the ground underfoot. */
+    public static Result plant(World world, EntityId actorId, EntityId id) {
+        Entity actor = world.require(actorId);
+        var ac = actor.getComponent(ActorComponent.class);
+        var pos = actor.getComponent(PositionComponent.class);
+        Entity sapling = world.require(id);
+        var plant = sapling.getComponent(PlantComponent.class);
+        if (ac == null || !ac.holds(id) || pos == null || !Foundations.usable(world, sapling)
+                || plant == null || plant.rooted() || plant.growthStage() != 0)
+            return Result.fail("You need to hold a loose sapling.");
+        var terrain = world.requireMap(pos.mapId()).terrainAt(pos.pos());
+        switch (terrain) {
+            case GRASS, MEADOW, FOREST -> { }
+            default -> { return Result.fail("Find some soil to plant it in."); }
+        }
+        for (var other : world.entitiesAt(pos.mapId(), pos.pos())) {
+            if (other.id().equals(actorId)) continue;
+            var item = other.getComponent(ItemComponent.class);
+            if (other.hasComponent(PlantComponent.class) || other.hasComponent(TransitionComponent.class)
+                    || item != null && item.blocksMovement())
+                return Result.fail("There isn't room for another plant here.");
+        }
+        Foundations.endPossession(world, actor, sapling);
+        plant.plant(world.now());
+        world.placeEntity(sapling, pos.mapId(), pos.x(), pos.y());
+        sapling.markPlayerTouched();
+        sapling.addHistory(world.now(), actorId, "was planted by " + actor.name());
+        world.addKnowledge(new KnowledgeEntry(actorId, id, KnowledgeKind.FIRSTHAND, "planted the sapling", world.now()));
+        return Result.ok("You settle the roots into the soil.");
     }
 
     // ---------------------------------------------------------------- examine / read

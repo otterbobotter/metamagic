@@ -5,6 +5,8 @@ import metamagic.entity.Tags;
 import metamagic.foundation.Foundations;
 import metamagic.entity.components.ItemComponent;
 import metamagic.entity.components.MatterComponent;
+import metamagic.entity.components.PlantComponent;
+import metamagic.entity.components.PositionComponent;
 
 import java.io.*;
 import java.nio.file.Files;
@@ -33,6 +35,8 @@ public final class FileWorldStore {
             if (!(obj instanceof World world)) throw new IOException("not a Metamagic world save: " + path);
             // Earlier worlds generated blocking swords. Keep their identity, location and history.
             for (var e : world.entities()) {
+                var plant = e.getComponent(PlantComponent.class);
+                if (plant != null && !e.hasComponent(PositionComponent.class)) plant.uproot(world.now());
                 var item = e.getComponent(ItemComponent.class);
                 var matter = e.getComponent(MatterComponent.class);
                 if (matter != null && (matter.hasTag(Tags.BROKEN) || matter.hasTag(Tags.EXPIRED))) {

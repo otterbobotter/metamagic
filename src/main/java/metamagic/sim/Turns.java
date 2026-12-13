@@ -99,7 +99,8 @@ public final class Turns {
             EntityId actor = sim.player().id();
             return switch (kind) {
                 case TAKE -> Actions.pickUp(world, actor, id);
-                case DROP, PLANT -> Actions.drop(world, actor, id);
+                case DROP -> Actions.drop(world, actor, id);
+                case PLANT -> Actions.plant(world, actor, id);
                 case BREAK -> Actions.breakAction(world, sim, actor, id, "", Set.of());
                 case READ -> Actions.read(world, actor, id);
                 case WRITE -> Actions.write(world, sim, actor, id, words);

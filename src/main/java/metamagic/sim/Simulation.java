@@ -104,9 +104,9 @@ public final class Simulation {
                         () -> Foundations.expireIfDue(world, e.id())));
             }
             var plant = e.getComponent(PlantComponent.class);
-            if (plant != null && plant.growthStage() < 2 && until > plant.lastGrowthMinute()) {
+            if (plant != null && plant.rooted() && plant.growthStage() < 2 && until > plant.lastGrowthMinute()) {
                 long through = until;
-                long maturity = plant.plantedTick() + 1501;
+                long maturity = plant.growthOrigin() + 1501;
                 queue.add(new Event(Math.max(start, Math.min(through, maturity) * 60), Phase.GROWTH, id, 0,
                         () -> { grow(e, through); return false; }));
             }
@@ -149,7 +149,7 @@ public final class Simulation {
             var life = e.getComponent(LongevityComponent.class);
             var plant = e.getComponent(PlantComponent.class);
             long through = life == null ? world.now() : Math.min(world.now(), life.expiryTick() - 1);
-            if (plant != null && plant.lastGrowthMinute() < through) grow(e, through);
+            if (plant != null && plant.rooted() && plant.lastGrowthMinute() < through) grow(e, through);
             Foundations.expireIfDue(world, e.id());
         }
         reflectWarDamage(world.requireMap(id));
@@ -166,7 +166,7 @@ public final class Simulation {
         PlantComponent plant = e.getComponent(PlantComponent.class);
         if (plant == null) return;
         long from = plant.lastGrowthMinute();
-        long young = plant.plantedTick() + 151, mature = plant.plantedTick() + 1501;
+        long young = plant.growthOrigin() + 151, mature = plant.growthOrigin() + 1501;
         MatterComponent matter = e.getComponent(MatterComponent.class);
         if (plant.growthStage() == 0) {
             if (matter != null) matter.addMassKg(0.002 * Math.max(0, Math.min(now, young - 1) - from));
@@ -174,6 +174,7 @@ public final class Simulation {
                 plant.setGrowthStage(1);
                 if (matter != null) matter.setMassKg(Math.max(15, matter.massKg()));
                 if (e.name().contains("sapling")) e.setName("young tree");
+                if (e.hasComponent(ItemComponent.class)) e.addComponent(new ItemComponent('t', true, "A young tree."));
                 e.addHistory(young, null, "grew");
             }
         }

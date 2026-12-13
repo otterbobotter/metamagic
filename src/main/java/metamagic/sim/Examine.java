@@ -66,8 +66,9 @@ public final class Examine {
 
         PlantComponent plant = target.getComponent(PlantComponent.class);
         if (plant != null) {
-            sb.append(switch (plant.growthStage()) {
-                case 0 -> " It is young and still growing.";
+            if (!plant.rooted()) sb.append(" Its roots are bare.");
+            else sb.append(switch (plant.growthStage()) {
+                case 0 -> " Its roots are in the soil.";
                 case 1 -> " It is growing steadily.";
                 default -> " It stands established.";
             });

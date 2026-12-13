@@ -164,4 +164,66 @@ class PhysicalStateTest {
         assertEquals(1, held.size());
         assertTrue(copy.claimsOver(held.iterator().next()).stream().anyMatch(c -> c.source() == SovereigntySource.CREATION));
     }
+
+    @Test void onlyTimeInSoilCountsAcrossTravelAndReload(@TempDir Path dir) throws Exception {
+        w.moveEntity(sim.player(), here.mapId(), 0, 18);
+        var ground = w.requireMap(here.mapId());
+        var sapling = held(EntityFactory.sapling(w));
+        var id = sapling.id();
+        var plant = sapling.getComponent(PlantComponent.class);
+        var matter = sapling.getComponent(MatterComponent.class);
+        var expiry = sapling.getComponent(LongevityComponent.class).expiryTick();
+        double initial = matter.massKg();
+        assertFalse(turns.use(Kind.PLANT, id, "").success(), "road");
+        assertTrue(sim.player().getComponent(ActorComponent.class).holds(id));
+        sim.advance(1600 * 60L);
+        assertTrue(turns.use(Kind.DROP, id, "").success());
+        sim.advance(1600 * 60L);
+        assertEquals(initial, matter.massKg());
+        assertFalse(plant.rooted());
+        assertTrue(Examine.describe(w,me,id).contains("roots are bare"));
+        assertTrue(turns.use(Kind.TAKE, id, "").success());
+        ground.setTerrain(here.pos(), Terrain.GRASS);
+        assertTrue(turns.use(Kind.PLANT, id, "").success());
+        assertTrue(plant.rooted());
+        sim.advance(100 * 60L);
+        assertTrue(turns.use(Kind.TAKE, id, "").success());
+        double partial = matter.massKg();
+        assertTrue(partial > initial);
+        var save = dir.resolve("loose.dat");
+        FileWorldStore.save(w, save);
+        World copy = FileWorldStore.load(save);
+        Simulation resumed = new Simulation(copy);
+        resumed.advance(36000);
+        var tree = copy.require(id);
+        assertEquals(partial, tree.getComponent(MatterComponent.class).massKg());
+        assertTrue(resumed.turns().use(Kind.PLANT,id,"").success());
+        assertTrue(resumed.turns().move(-1,0).success());
+        assertEquals(Lod.PERSISTENT, resumed.lodOf(tree));
+        resumed.advance(52 * 60L);
+        assertEquals(1, tree.getComponent(PlantComponent.class).growthStage());
+        resumed.advance(1400 * 60L);
+        assertTrue(resumed.turns().move(1,0).success());
+        assertEquals(2, tree.getComponent(PlantComponent.class).growthStage());
+        assertEquals(expiry, tree.getComponent(LongevityComponent.class).expiryTick());
+        assertTrue(tree.getComponent(ItemComponent.class).blocksMovement());
+        assertFalse(resumed.turns().use(Kind.TAKE,id,"").success());
+        assertEquals(2, tree.history().stream().filter(h -> h.text().contains("was planted")).count());
+    }
+
+    @Test void plantingDoesNotStackAndBrokenPlantsNeverRegrow() {
+        w.moveEntity(sim.player(), here.mapId(), 15,18);
+        w.requireMap(here.mapId()).setTerrain(here.pos(), Terrain.GRASS);
+        var a = held(EntityFactory.sapling(w));
+        var b = held(EntityFactory.sapling(w));
+        assertTrue(turns.use(Kind.PLANT, a.id(), "").success());
+        assertFalse(turns.use(Kind.PLANT, b.id(), "").success());
+        assertTrue(sim.player().getComponent(ActorComponent.class).holds(b.id()));
+        assertTrue(turns.use(Kind.BREAK, a.id(), "").success());
+        assertTrue(turns.use(Kind.PLANT, b.id(), "").success());
+        sim.advance(1600 * 60L);
+        assertFalse(a.hasComponent(PlantComponent.class));
+        assertFalse(a.getComponent(MatterComponent.class).hasTag(Tags.TREE));
+        assertTrue(b.getComponent(MatterComponent.class).hasTag(Tags.TREE));
+    }
 }
