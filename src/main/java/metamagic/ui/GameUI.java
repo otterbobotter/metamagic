@@ -133,7 +133,6 @@ public final class GameUI {
         sim.tick();
         for (String news : world.drainNews()) addLog("News: " + news);
         render();
-        if (panel.isShowing()) schedule();
     }
 
     private void speed(int delay) {
@@ -208,7 +207,7 @@ public final class GameUI {
                     case 'u' -> { dx = 1; dy = -1; moving = true; }
                     case 'b' -> { dx = -1; dy = 1; moving = true; }
                     case 'n' -> { dx = 1; dy = 1; moving = true; }
-                    case '.' -> addLog("You wait. The world does not.");
+                    case '.' -> addLog("You wait.");
                     case ',' -> doPickUp();
                     case 'x' -> cycleExamine();
                     case 'd', 'w', 'p' -> heldAction(Character.toLowerCase(c));
@@ -396,7 +395,14 @@ public final class GameUI {
     }
 
     private void doRead() {
-        if (looking && examineTarget != null) { read(examineTarget); return; }
+        if (looking && examineTarget != null) {
+            read(examineTarget);
+            if (!reading.isEmpty()) {
+                looking = false;
+                examineTarget = null;
+            }
+            return;
+        }
         var pos = player().getComponent(PositionComponent.class);
         for (Entity e : world.entitiesAt(pos.mapId(), pos.pos())) {
             if (e.hasComponent(WritingComponent.class)) { read(e.id()); return; }
@@ -414,6 +420,11 @@ public final class GameUI {
             for (Entity e : world.entitiesAt(pos.mapId(), pos.pos())) {
                 if (!e.id().equals(p.id()) && !e.hasComponent(TransitionComponent.class)) { target = e.id(); break; }
             }
+        }
+        if (target != null && (world.require(target).hasComponent(ActorComponent.class)
+                || world.require(target).hasComponent(TransitionComponent.class))) {
+            addLog("Choose an object you can break.");
+            return;
         }
         if (target == null) { addLog("Nothing here to break. Examine something first (x), then B."); return; }
         Actions.breakAction(world, sim, p.id(), target, "", java.util.Set.of()).messages().forEach(this::addLog);
@@ -442,8 +453,7 @@ public final class GameUI {
         looking = true;
         examineIndex = (examineIndex + 1) % nearby.size();
         examineTarget = nearby.get(examineIndex).id();
-        addLog(Examine.describe(world, p.id(), examineTarget));
-        Actions.examine(world, p.id(), examineTarget); // records OBSERVED knowledge (§16)
+        Actions.examine(world, p.id(), examineTarget).messages().forEach(this::addLog);
     }
 
     private void addLog(String message) {
@@ -468,7 +478,7 @@ public final class GameUI {
         LocalMap map = pp == null ? null : world.requireMap(pp.mapId());
 
         // top bar
-        String title = "METAMAGIC";
+        String title = "METAMAGIC" + (debug ? " [DEBUG]" : "");
         String where = map == null ? "?" : map.name();
         String clock = Time.formatClock(world.now());
         String weather = map == null ? "?" : map.weather().label();
@@ -749,12 +759,14 @@ public final class GameUI {
 
     private void renderBottom() {
         String bottom;
-        if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
+        if (!reading.isEmpty()) bottom = "Arrows turn pages   Esc close";
+        else if (mode == Mode.SPEAK) bottom = "Speak: " + input + "_   (Enter to say, Esc to cancel)";
         else if (mode == Mode.WRITE) bottom = "Write: " + input + "_   (Enter to write, Esc to cancel)";
         else if (inventoryOpen) bottom = "Up/down select   1-9 or x examine   Esc close";
         else if (looking) bottom = "x next   , take   B break   r read   Esc or move to finish examining";
         else bottom = "Arrows move  x look  , take  i pack  s speak  w write  r read  ? help";
-        if (mode != Mode.NORMAL && bottom.length() > W - 2) bottom = bottom.substring(bottom.length() - W + 2);
+        if (mode != Mode.NORMAL && bottom.length() > W - 2)
+            bottom = "... " + input.substring(Math.max(0, input.length() - 51)) + "_  Enter OK  Esc cancel";
         writeClipped(bottom, 1, H - 1, W - 2, DIM);
     }
 

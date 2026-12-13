@@ -348,8 +348,7 @@ public final class Actions {
         boolean filling = (ma.hasTag(Tags.CONTAINER) && (mb.hasTag(Tags.LIQUID) || mb.hasTag(Tags.WATER_FILLED)))
                 || (mb.hasTag(Tags.CONTAINER) && (ma.hasTag(Tags.LIQUID) || ma.hasTag(Tags.WATER_FILLED)));
         if (!sharedMaterial && !toolWork && !filling) {
-            return Result.fail("Those cannot be joined: they share no material, neither is a tool for working "
-                    + "the other, and neither fills the other.");
+            return Result.fail("You can't find a way to join the " + a.name() + " and the " + b.name() + ".");
         }
 
         Set<String> tags = new LinkedHashSet<>();

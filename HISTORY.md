@@ -52,3 +52,11 @@ Default 5000 ms per minute, configurable with --tick-ms and +/- (experimental). 
 ## Pass A — inventory and targeting
 
 Scrollable deterministic pack, explicit writing and joining targets, guard against stale or unreachable selections. Added headless key sequences for 16 sheets, duplicated ingredients, adjacent collection and B versus b. ./mvnw test passed 37 tests. Planting remains a drop until Pass B.
+
+## Pass A checkpoint — feedback and verification
+
+New examination prose avoids repeated names, internal knowledge summaries and stale blank-paper descriptions. Updated readme.md for the controls. The original implementation is commit 2d2d371. The prior audit missed the trapped exterior landing, which reproduced at all 100 houses tested before the fix.
+
+Verification used ./mvnw test (38 tests), ./mvnw exec:java -Dexec.args="--smoke --seed 42 --save <temporary-path>" and a temporary live Swing harness. The harness resized the window, sent keys to the panel, checked the written text and observed a paused clock. Manual visual review on Linux and Windows is still useful.
+
+For later passes, expiration can retain capabilities, repeated breaking still succeeds, held hosts may fail to release spirits, and planting is a drop. Payment is checked for only some gains and a single boolean can fund multiple unrelated effects. The provisional model parser can lose details. Pass D should use shared and specialized external prompts, structured JSON and a real local model test. No new magical rules were adopted.

@@ -9,7 +9,7 @@ marked **[provisional]**.
 ## Running
 
 ```bash
-./mvnw test                                      # unit tests (21)
+./mvnw test                                      # automated tests
 ./mvnw exec:java                                 # GUI (new random-seed world)
 ./mvnw exec:java -Dexec.args="--seed 42"         # GUI, specific seed
 ./mvnw exec:java -Dexec.args="--smoke --seed 42" # headless scripted session
@@ -21,7 +21,7 @@ Wrapper (`mvnw`, Maven 3.9.11) — no system install needed. Runtime has **no
 external dependencies**: AsciiPanel is vendored under `third_party/asciipanel`
 (MIT, pinned upstream commit `1dda637`; see its `PROVENANCE.md`).
 
-**Controls:** arrows / `hjkl` (+ `yubn` diagonals) move · `x` examine nearby
+**Controls:** arrows / `hjkl` (+ `yubn` diagonals) move · `i` pack · `x` examine nearby
 (repeat cycles) · `,` take · `d` drop · `s` speak · `w` write (hold paper/a book)
 · `r` read · `B` break · `c` combine two held things · `p` plant a held sapling ·
 `space` pause · `+`/`-` tick speed · `Ctrl+S` save · `` ` `` debug overlay · `?` help.
@@ -42,7 +42,7 @@ metamagic.world              World (registry+graphs+clock, serializable), Region
                              (abstract overworld), LocalMap/Terrain, WorldGenerator.
 metamagic.entity(.components) Entity = id + name + components + history. Bags of components.
 metamagic.persistence        FileWorldStore (provisional save format).
-metamagic.core.Time          Clock conventions: 1 tick = 1 in-game minute **[provisional]**, GUI ticks every 600 ms by default (pause/speed keys).
+metamagic.core.Time          Clock conventions: 1 tick = 1 in-game minute **[provisional]**, GUI ticks every 5000 ms by default (--tick-ms, pause/speed keys and modal pauses).
 ```
 
 The simulation never imports the UI; `Main --smoke` drives the whole game
@@ -117,8 +117,7 @@ tool-work, or filling — keep ingredient materials + `crafted`, 95% mass,
 min expiry, ingredient history; incoherent joins are refused).
 
 `Examine` shows only the observable (§41): no hidden tags, no expiry, no
-other people's claims, no "a spirit lives in this". Firsthand knowledge
-enriches descriptions (§16). The `` ` `` debug overlay (developers only, §49)
+other people's claims, no "a spirit lives in this". Examination records observations separately (§16). The `` ` `` debug overlay (developers only, §49)
 shows the hidden state.
 
 ## Persistence (§47) **[provisional format]**

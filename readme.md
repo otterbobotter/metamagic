@@ -57,20 +57,43 @@ Requires a JDK 21 or newer. No system Maven install needed.
 
 ```bash
 ./mvnw test                                      # tests
-./mvnw exec:java                                 # play (new random world)
-./mvnw exec:java -Dexec.args="--seed 42"         # play a specific seed
-./mvnw exec:java -Dexec.args="--smoke --seed 42" # headless scripted session
-./mvnw exec:java -Dexec.args="--load metamagic-save.dat"
+./mvnw compile exec:java                                 # play (new random world)
+./mvnw compile exec:java -Dexec.args="--seed 42"         # play a specific seed
+./mvnw compile exec:java -Dexec.args="--smoke --seed 42" # headless scripted session
+./mvnw compile exec:java -Dexec.args="--load metamagic-save.dat"
 ```
 
-**Controls:** arrows / `hjkl` move (walk off a map's edge to travel; walk onto
-doors/stairs to change floors) · `x` examine · `,` take · `d` drop · `s` speak ·
-`w` write (hold paper or a book) · `r` read · `B` break · `c` combine held
-things · `p` plant a sapling · `space` pause · `Ctrl+S` save · `` ` `` debug
-overlay · `?` help.
+### Pass A playtest
+
+Run `./mvnw compile exec:java -Dexec.args="--seed 42 --tick-ms 5000"`.
+One game minute takes five real seconds by default. Use `--tick-ms` for a
+different starting interval (50–60000 ms). In play, `+` speeds up and `-`
+slows down. Space toggles manual pause. Reading, examining, typing, the
+pack, help and debug pause time independently. Escape closes the current
+interaction. Manual pause survives closing a panel.
+
+| Keys | Action |
+|---|---|
+| Arrows or hjkl, yubn | Walk, including diagonals. Walk onto doors and stairs. Step away and back if you arrive on a doorway. Walk off a map edge to travel. |
+| x, then comma or uppercase B | Cycle nearby objects and take or break the selected one. Escape or move to finish looking. Lowercase b moves diagonally. |
+| i | Open the pack. Up/down or k/j scroll through all items. Use x to examine, d to drop, B to break, p to set down a sapling. |
+| c | Open the pack, press c on the first ingredient and c on a different one. Escape cancels. |
+| r | Read the examined object, writing underfoot or held writing. Arrows turn pages. |
+| s or w | Speak or write. Enter submits and Esc cancels. Writing replaces the previous text on the chosen surface. |
+| Ctrl+S | Save to metamagic-save.dat unless a different --save path was given. |
+| ? or backtick | Help or developer diagnostics. |
+
+For a quick house trip, head northwest to the house with its door at (9,9).
+The ground floor has a book, paper and a vessel. The stairs are on the left.
+Try going upstairs and back, then walk out and continue south into the street.
+
+**Known limitations.** Object destruction, planting, magical payment and
+semantic interpretation remain experimental. In particular, the weather
+experiment can consume an arbitrary held item. Carry only the intended
+offering when trying it.
 
 Try: find a weather spirit (faint colored letters drift where their nature
-gathers — weather spirits haunt high, rocky, and wet places), hold a clay
+gathers — look for weather spirits on rocky ground), hold a clay
 vessel as an offering, stand close, and say *"spirits, bring rain"*. What
 breaking a thing *means* — surrender, sacrifice, destruction, liberation —
 depends on how and why you break it.
@@ -87,8 +110,8 @@ actions (breaking things you actually could break), and a keyword-based
 spirit-resonance baseline with an optional LLM judge behind the same laws
 validator. Several systems are honestly partial — contracts have no
 consequences yet, "crafting" is only coherent joining, only weather
-responds to shamanic requests. `AUDIT.md` is the accurate system-by-system
-assessment; treat any rosier summary with suspicion. The exact mechanics of
+responds to shamanic requests. See `HISTORY.md` for checkpoint limitations.
+`AUDIT.md` records the earlier review. The exact mechanics of
 the four traditions are still being designed and tested.
 
 - `notes.md` — the living design document (authority on design decisions)

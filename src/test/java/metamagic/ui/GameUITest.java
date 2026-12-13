@@ -110,4 +110,16 @@ class GameUITest {
         type("xx,");
         assertTrue(player.getComponent(ActorComponent.class).heldIds().isEmpty());
     }
+
+    @Test void descriptionsFollowVisibleChangesWithoutRepeatingNamesOrStaleDetails() {
+        var bram = world.entities().stream().filter(e -> e.name().equals("Bram the Carter")).findFirst().orElseThrow();
+        assertEquals("Bram the Carter is here.", Examine.describe(world, player.id(), bram.id()));
+        Entity paper = EntityFactory.place(world, EntityFactory.paper(world), pos.mapId(), pos.x(), pos.y());
+        type(",wHello\n");
+        String description = Examine.describe(world, player.id(), paper.id());
+        assertFalse(description.contains("blank"));
+        assertTrue(description.contains("writing"));
+        type("iB");
+        assertTrue(Examine.describe(world, player.id(), paper.id()).contains("pieces"));
+    }
 }

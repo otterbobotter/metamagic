@@ -8,8 +8,6 @@ import metamagic.entity.components.ItemComponent;
 import metamagic.entity.components.MatterComponent;
 import metamagic.entity.components.PlantComponent;
 import metamagic.entity.components.SpiritComponent;
-import metamagic.foundation.Foundations;
-import metamagic.foundation.KnowledgeEntry;
 import metamagic.foundation.SovereigntySource;
 import metamagic.world.World;
 
@@ -21,14 +19,13 @@ import java.util.Map;
  * Template descriptions lead; then only observable features, each as its own
  * sentence. Internal tags are never listed. Hidden metaphysics (expiry, bound
  * spirits as such, other people's claims) are withheld — what shows instead is
- * the observable phenomenon. Firsthand knowledge (§16) enriches, grammatically.
+ * the observable phenomenon.
  */
 public final class Examine {
     private Examine() {}
 
     /** Observable features worth a sentence, in fixed order. Anything not listed is simply not mentioned. */
     private static final List<Map.Entry<String, String>> FEATURE_SENTENCES = List.of(
-            Map.entry(Tags.BROKEN, "It is broken."),
             Map.entry(Tags.DAMAGED, "It is damaged, but still in one piece."),
             Map.entry(Tags.FLAMMABLE, "It looks like it would catch fire readily."),
             Map.entry(Tags.SHARP, "It has a sharp edge."),
@@ -40,15 +37,24 @@ public final class Examine {
 
     public static String describe(World world, EntityId observerId, EntityId targetId) {
         Entity target = world.require(targetId);
-        StringBuilder sb = new StringBuilder();
-        sb.append(target.name()).append('.');
-
-        ItemComponent item = target.getComponent(ItemComponent.class);
-        if (item != null && !item.observableDescription().isBlank()) {
-            sb.append(' ').append(ensureSentence(item.observableDescription()));
+        ActorComponent actor = target.getComponent(ActorComponent.class);
+        if (actor != null && !actor.isAnimal()) {
+            if (targetId.equals(observerId)) return "You look yourself over.";
+            return target.name() + " is here.";
         }
-
         MatterComponent matter = target.getComponent(MatterComponent.class);
+        if (matter != null && matter.hasTag(Tags.EXPIRED))
+            return "Only the remains of " + target.name() + " are left.";
+        ItemComponent item = target.getComponent(ItemComponent.class);
+        String description = item == null || item.observableDescription().isBlank()
+                ? target.name() : item.observableDescription();
+        if (actor != null) return ensureSentence(description);
+        if (target.hasComponent(SpiritComponent.class)) return ensureSentence(description);
+        if (matter != null && matter.hasTag(Tags.BROKEN))
+            description = "The " + target.name() + " lies in pieces.";
+        else if (matter != null && matter.hasTag(Tags.WRITTEN) && !matter.hasTag(Tags.BOOK))
+            description = "A sheet of paper.";
+        StringBuilder sb = new StringBuilder(ensureSentence(description));
         if (matter != null) {
             sb.append(' ').append(massSentence(matter.massKg()));
             for (Map.Entry<String, String> feature : FEATURE_SENTENCES) {
@@ -56,7 +62,6 @@ public final class Examine {
                     sb.append(' ').append(feature.getValue());
                 }
             }
-            if (matter.hasTag(Tags.EXPIRED)) sb.append(" Whatever it was, it is finished now.");
         }
 
         PlantComponent plant = target.getComponent(PlantComponent.class);
@@ -68,11 +73,6 @@ public final class Examine {
             });
         }
 
-        SpiritComponent spirit = target.getComponent(SpiritComponent.class);
-        if (spirit != null && spirit.boundHostId() == null) {
-            sb.append(" A spirit is perceptible here, for those who know to look.");
-        }
-
         boolean yours = world.claimsOver(targetId).stream()
                 .anyMatch(c -> c.holderId().equals(observerId) && c.source() == SovereigntySource.DIRECT_OWNERSHIP);
         if (yours) sb.append(" It is yours.");
@@ -81,16 +81,6 @@ public final class Examine {
                 .map(e -> e.getComponent(ActorComponent.class)).orElse(null);
         if (observerActor != null && observerActor.holds(targetId)) sb.append(" You are holding it.");
 
-        List<KnowledgeEntry> known = world.knowledgeAbout(observerId, targetId).stream()
-                .filter(k -> !k.detail().isBlank()).toList();
-        if (!known.isEmpty()) {
-            String detail = known.get(known.size() - 1).detail().strip();
-            if (detail.endsWith(".")) detail = detail.substring(0, detail.length() - 1);
-            sb.append(" You remember: ").append(Character.toLowerCase(detail.charAt(0))).append(detail.substring(1)).append('.');
-        }
-        if (Foundations.familiarityOf(world, observerId, targetId).ordinal() >= 2) {
-            sb.append(" You know this thing well.");
-        }
         return sb.toString();
     }
 

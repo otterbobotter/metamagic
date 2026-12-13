@@ -35,6 +35,8 @@ public final class Main {
             runSmoke(seed == null ? 42L : seed, ticks, savePath);
             return;
         }
+        int delay = Math.toIntExact(longArg(args, "--tick-ms", GameUI.DEFAULT_TICK_MS));
+        if (delay < 50 || delay > 60000) throw new IllegalArgumentException("--tick-ms must be 50 to 60000");
         World world;
         if (loadPath != null) {
             world = FileWorldStore.load(Path.of(loadPath));
@@ -45,7 +47,7 @@ public final class Main {
             System.out.println("Generated world seed=" + worldSeed + " region=" + world.region().name());
         }
         Simulation sim = new Simulation(world, LlmInterpreter.fromEnvironment());
-        javax.swing.SwingUtilities.invokeLater(() -> new GameUI(sim, savePath, Math.toIntExact(longArg(args, "--tick-ms", GameUI.DEFAULT_TICK_MS))).show());
+        javax.swing.SwingUtilities.invokeLater(() -> new GameUI(sim, savePath, delay).show());
     }
 
     // -------------------------------------------------------------- smoke mode
